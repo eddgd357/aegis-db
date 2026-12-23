@@ -153,7 +153,17 @@ async function commitStaging(staging, target) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error;
   }
-  await fs.rename(staging, target);
+  try {
+    await fs.rename(staging, target);
+  } catch (error) {
+    if (error?.code === 'ENOTEMPTY' || error?.code === 'EEXIST' || error?.code === 'EPERM') {
+      const entries = await fs.readdir(target).catch(() => null);
+      if (entries !== null && entries.length > 0) {
+        throw new Error(`Backup destination is no longer empty: ${target}`, { cause: error });
+      }
+    }
+    throw error;
+  }
   await syncDirectory(dirname(target));
 }
 

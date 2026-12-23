@@ -233,10 +233,24 @@ export class RESPServer {
     integerOption(this.maxWriteBufferBytes, 'maxWriteBufferBytes', 1);
     this.tlsEnabled = options.tls !== undefined && options.tls !== null;
     this.protocol = this.tlsEnabled ? 'rediss' : 'redis';
-    const tlsOptions = this.tlsEnabled ? loadTlsOptions(options.tls) : null;
+    const tlsOptions = this.tlsEnabled
+      ? {
+          ...loadTlsOptions(options.tls),
+          handshakeTimeout: this.idleTimeout > 0 ? Math.min(this.idleTimeout, 30_000) : 30_000,
+        }
+      : null;
     this.server = this.tlsEnabled
       ? tls.createServer(tlsOptions, (socket) => this._accept(socket))
       : net.createServer((socket) => this._accept(socket));
+    this._rawSockets = new Set();
+    this.server.on('connection', (socket) => {
+      if (this._closing) {
+        socket.destroy();
+        return;
+      }
+      this._rawSockets.add(socket);
+      socket.once('close', () => this._rawSockets.delete(socket));
+    });
     this.server.on('error', (error) => {
       if (this._listening) this.emitError?.(error);
     });
@@ -420,6 +434,10 @@ export class RESPServer {
         client.socket.destroy();
       }
       this.clients.clear();
+      for (const socket of this._rawSockets) {
+        socket.destroy();
+      }
+      this._rawSockets.clear();
       if (this.server.listening) {
         await new Promise((resolve, reject) => {
           this.server.close((error) => error ? reject(error) : resolve());

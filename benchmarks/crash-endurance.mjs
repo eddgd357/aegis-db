@@ -50,19 +50,20 @@ function parseArgs(argv) {
 }
 
 function forceKillProcess(pid) {
-  if (!pid) return;
+  if (!pid) return false;
   if (process.platform === 'win32') {
     try {
       execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 10_000 });
+      return true;
     } catch {
-      // process may already have exited
+      return false;
     }
-    return;
   }
   try {
     process.kill(pid, 'SIGKILL');
+    return true;
   } catch {
-    // already exited
+    return false;
   }
 }
 
@@ -246,8 +247,8 @@ export async function runCrashEndurance(options = {}) {
 
       let killed = false;
       const killTimer = setTimeout(() => {
-        killed = true;
-        forceKillProcess(child.pid);
+        if (stdout.includes('DONE:')) return;
+        killed = forceKillProcess(child.pid);
       }, killDelay);
 
       const exitCode = await new Promise((resolve) => {
@@ -352,6 +353,9 @@ export async function runCrashEndurance(options = {}) {
       mismatches: 0,
       cycles: cycleResults,
     };
+    if (opts.cycles > 0 && summary.finalVerifiedKeys === 0) {
+      throw new Error('Crash endurance completed without verifying any acknowledged writes');
+    }
     if (opts.reportPath) {
       fs.mkdirSync(path.dirname(path.resolve(opts.reportPath)), { recursive: true });
       fs.writeFileSync(opts.reportPath, `${JSON.stringify(summary, null, 2)}\n`, 'utf8');

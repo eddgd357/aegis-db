@@ -1,6 +1,6 @@
 # AegisDB
 
-[![Tests](https://github.com/eddgd357-afk/aegis-db/actions/workflows/test.yml/badge.svg)](https://github.com/eddgd357-afk/aegis-db/actions/workflows/test.yml)
+[![Tests](https://github.com/eddgd357/aegis-db/actions/workflows/test.yml/badge.svg)](https://github.com/eddgd357/aegis-db/actions/workflows/test.yml)
 
 AegisDB is a zero-dependency Node.js 24 database engineering suite. It combines an MVCC LSM key/value store with crash-safe group commit, Gorilla-compressed time-series storage, SQL and PromQL engines, full-text/graph/vector/geospatial/columnar indexes, change data capture, deterministic Raft simulation, and TLS-capable HTTP/RESP/binary-RPC protocols. Source modules use ESM and JSDoc types and depend only on `node:*` built-ins.
 

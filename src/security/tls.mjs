@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 
 const DEFAULT_OPENSSL_CANDIDATES = [
@@ -74,6 +76,9 @@ export function generateSelfSignedCert(directory, options = {}) {
     throw new TypeError('certificate directory must be a non-empty string');
   }
   const commonName = options.commonName ?? 'localhost';
+  if (typeof commonName !== 'string' || commonName.length === 0 || /[/\\,\r\n\0]/.test(commonName)) {
+    throw new TypeError('certificate commonName must be a valid hostname or IP address');
+  }
   const days = options.days ?? 365;
   const overwrite = options.overwrite ?? false;
   if (!Number.isSafeInteger(days) || days < 1 || days > 3650) {
@@ -90,15 +95,35 @@ export function generateSelfSignedCert(directory, options = {}) {
       cert: fs.readFileSync(certPath),
     };
   }
+  const sanEntries = ['DNS:localhost', 'IP:127.0.0.1'];
+  if (net.isIP(commonName) !== 0) {
+    const ipEntry = `IP:${commonName}`;
+    if (!sanEntries.includes(ipEntry)) sanEntries.push(ipEntry);
+  } else if (commonName.toLowerCase() !== 'localhost') {
+    sanEntries.push(`DNS:${commonName}`);
+  }
   const openssl = findOpenSsl();
-  execFileSync(openssl, [
-    'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes',
-    '-keyout', keyPath,
-    '-out', certPath,
-    '-days', String(days),
-    '-subj', `/CN=${commonName}`,
-    '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
-  ], { stdio: 'pipe', windowsHide: true, timeout: 30_000 });
+  const suffix = `${process.pid}.${randomUUID()}.tmp`;
+  const tmpKeyPath = `${keyPath}.${suffix}`;
+  const tmpCertPath = `${certPath}.${suffix}`;
+  try {
+    execFileSync(openssl, [
+      'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes',
+      '-keyout', tmpKeyPath,
+      '-out', tmpCertPath,
+      '-days', String(days),
+      '-subj', `/CN=${commonName}`,
+      '-addext', `subjectAltName=${sanEntries.join(',')}`,
+    ], { stdio: 'pipe', windowsHide: true, timeout: 30_000 });
+    if (process.platform !== 'win32') {
+      fs.chmodSync(tmpKeyPath, 0o600);
+    }
+    fs.renameSync(tmpKeyPath, keyPath);
+    fs.renameSync(tmpCertPath, certPath);
+  } finally {
+    fs.rmSync(tmpKeyPath, { force: true });
+    fs.rmSync(tmpCertPath, { force: true });
+  }
   return {
     keyPath,
     certPath,

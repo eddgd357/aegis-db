@@ -65,6 +65,9 @@ export async function startAegisApp(options = {}) {
 
   let tlsConfig = null;
   if (options.tls) {
+    if (Boolean(options.keyPath) !== Boolean(options.certPath)) {
+      throw new TypeError('Provide both --key and --cert together, or omit both to auto-generate a local certificate');
+    }
     if (options.keyPath && options.certPath) {
       tlsConfig = { keyPath: options.keyPath, certPath: options.certPath };
     } else {
@@ -76,9 +79,10 @@ export async function startAegisApp(options = {}) {
 
   let rbac = null;
   let adminToken = null;
+  let adminPassword = null;
   if (options.auth) {
     const tokenSecret = process.env.AEGIS_TOKEN_SECRET || crypto.randomBytes(32).toString('hex');
-    const adminPassword = process.env.AEGIS_ADMIN_PASSWORD || crypto.randomBytes(12).toString('base64url');
+    adminPassword = process.env.AEGIS_ADMIN_PASSWORD || crypto.randomBytes(12).toString('base64url');
     rbac = new RBAC({ tokenSecret });
     await rbac.createUser('admin', adminPassword, [], {
       permissions: ['*'],
@@ -96,26 +100,33 @@ export async function startAegisApp(options = {}) {
     ...(rbac ? { rbac } : {}),
   });
 
-  const httpServer = await engine.startHttp({
-    port: options.httpPort ?? 8080,
-    host: options.host ?? '127.0.0.1',
-    ...(tlsConfig ? { tls: tlsConfig } : {}),
-    ...(rbac ? { rbac } : {}),
-  });
-
+  let httpServer;
   let respServer = null;
-  if (options.respPort && options.respPort > 0) {
-    respServer = await engine.startResp({
-      port: options.respPort,
+  try {
+    httpServer = await engine.startHttp({
+      port: options.httpPort ?? 8080,
       host: options.host ?? '127.0.0.1',
       ...(tlsConfig ? { tls: tlsConfig } : {}),
       ...(rbac ? { rbac } : {}),
     });
+
+    if (options.respPort && options.respPort > 0) {
+      respServer = await engine.startResp({
+        port: options.respPort,
+        host: options.host ?? '127.0.0.1',
+        ...(tlsConfig ? { tls: tlsConfig } : {}),
+        ...(rbac ? { rbac } : {}),
+      });
+    }
+  } catch (error) {
+    await engine.close().catch(() => undefined);
+    throw error;
   }
 
+  const formatUrlHost = (host) => (host.includes(':') && !host.startsWith('[') ? `[${host}]` : host);
   const scheme = tlsConfig ? 'https' : 'http';
-  const url = `${scheme}://${httpServer.host}:${httpServer.port}`;
-  const respUrl = respServer ? `${tlsConfig ? 'rediss' : 'redis'}://${respServer.host}:${respServer.port}` : null;
+  const url = `${scheme}://${formatUrlHost(httpServer.host)}:${httpServer.port}`;
+  const respUrl = respServer ? `${tlsConfig ? 'rediss' : 'redis'}://${formatUrlHost(respServer.host)}:${respServer.port}` : null;
 
   return {
     engine,
@@ -126,6 +137,7 @@ export async function startAegisApp(options = {}) {
     tlsEnabled: Boolean(tlsConfig),
     authEnabled: Boolean(rbac),
     adminToken,
+    adminPassword,
     dataDir,
     async close() {
       await engine.close();
@@ -150,6 +162,7 @@ if (isMain) {
     console.log(`  登录口令保护       : ${app.authEnabled ? '已开启' : '未开启（仅限本机试用）'}`);
     if (app.adminToken) {
       console.log(`  本次临时管理口令   : ${app.adminToken}`);
+      console.log('  口令有效期提示     : 默认 1 小时有效；到期可重启刷新或提前设置 AEGIS_ADMIN_PASSWORD');
     }
     console.log('  停止方法           : 按 Ctrl+C 安全退出');
     console.log('====================================================');

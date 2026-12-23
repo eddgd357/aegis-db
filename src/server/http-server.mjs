@@ -266,7 +266,10 @@ export class HTTPServer {
     const tlsOptions = this.tlsEnabled ? loadTlsOptions(options.tls) : null;
 
     this.server = this.tlsEnabled
-      ? https.createServer(tlsOptions, (request, response) => this._accept(request, response))
+      ? https.createServer({
+          ...tlsOptions,
+          handshakeTimeout: this.headersTimeout > 0 ? Math.min(this.headersTimeout, 30_000) : 30_000,
+        }, (request, response) => this._accept(request, response))
       : http.createServer((request, response) => this._accept(request, response));
     this.server.headersTimeout = this.headersTimeout;
     this.server.requestTimeout = this.requestTimeout;
