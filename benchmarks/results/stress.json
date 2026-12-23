@@ -1,0 +1,406 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-22T10:46:05.386Z",
+  "mode": "full",
+  "seed": 714261,
+  "environment": {
+    "node": "v24.18.0",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "coldDisk": {
+    "benchmark": "cold-disk-ycsb",
+    "mode": "full",
+    "seed": 714261,
+    "recordCount": 10000,
+    "valueBytes": 1536,
+    "operationCount": 20000,
+    "deepestLevel": 4,
+    "metrics": {
+      "ingestDurationMs": 3096.5638,
+      "ingestRecordsPerSecond": 3229.3860698106723,
+      "durationMs": 1724.7921999999994,
+      "opsPerSec": 11595.59974818996,
+      "p50Ms": 0.07110000000011496,
+      "p95Ms": 0.13289999999960855,
+      "p99Ms": 0.3900000000003274,
+      "maxLatencyMs": 1.7434999999995853,
+      "blockCacheHitRate": 0.0074,
+      "blockReadAmplification": 0.9926,
+      "rssDeltaBytes": 31420416,
+      "heapDeltaBytes": -1220000
+    },
+    "storage": {
+      "logicalWriteBytes": 15520000,
+      "logicalReadBytes": 31040000,
+      "readAmplification": 1.011159987113402,
+      "writeAmplification": 3.0347425257731957,
+      "readBytes": {
+        "wal": 0,
+        "flush": 0,
+        "compaction": 15693203,
+        "total": 15693203
+      },
+      "writeBytes": {
+        "wal": 15652876,
+        "flush": 15718781,
+        "compaction": 15727547,
+        "total": 47099204
+      },
+      "components": {
+        "wal": {
+          "readBytes": 0,
+          "writeBytes": 15652876,
+          "readAmplification": 0,
+          "writeAmplification": 1.0085615979381444
+        },
+        "flush": {
+          "readBytes": 0,
+          "writeBytes": 15718781,
+          "readAmplification": 0,
+          "writeAmplification": 1.0128080541237114
+        },
+        "compaction": {
+          "readBytes": 15693203,
+          "writeBytes": 15727547,
+          "readAmplification": 1.011159987113402,
+          "writeAmplification": 1.01337287371134
+        }
+      },
+      "blockCache": {
+        "capacity": 131072,
+        "capacityBytes": 131072,
+        "byteSize": 130769,
+        "size": 28,
+        "hits": 148,
+        "misses": 19852,
+        "evictions": 19824,
+        "lookups": 20000,
+        "hitRate": 0.0074
+      },
+      "levels": [
+        {
+          "level": 0,
+          "fileCount": 1,
+          "bytes": 25578
+        },
+        {
+          "level": 1,
+          "fileCount": 2,
+          "bytes": 138933
+        },
+        {
+          "level": 2,
+          "fileCount": 9,
+          "bytes": 938709
+        },
+        {
+          "level": 3,
+          "fileCount": 42,
+          "bytes": 4171648
+        },
+        {
+          "level": 4,
+          "fileCount": 103,
+          "bytes": 10478257
+        },
+        {
+          "level": 5,
+          "fileCount": 0,
+          "bytes": 0
+        },
+        {
+          "level": 6,
+          "fileCount": 0,
+          "bytes": 0
+        }
+      ],
+      "sstables": {
+        "fileCount": 157,
+        "bytes": 15753125
+      },
+      "flush": {
+        "flushesCompleted": 79,
+        "bytesFlushed": 15718781,
+        "lastFlushDurationMs": 5.1358000000000175,
+        "failures": 0
+      },
+      "compaction": {
+        "compactionsCompleted": 441,
+        "trivialMoves": 402,
+        "bytesRead": 15693203,
+        "bytesWritten": 15727547,
+        "tombstonesDropped": 0,
+        "versionsDropped": 0,
+        "durationMs": 1814.0206999999991,
+        "lastCompactionDurationMs": 1.0136999999999716,
+        "failures": 0,
+        "logicalBytesFlushed": 15718781,
+        "writeAmplification": 1.0005576768325737
+      }
+    },
+    "memorySoak": {
+      "workload": "E",
+      "description": "Short range scans with 5% inserts",
+      "epochCount": 5,
+      "scansPerEpoch": 2000,
+      "totalScans": 10000,
+      "totalInserts": 500,
+      "finalRecordCount": 10500,
+      "heapGrowthBytes": -2054640,
+      "rssGrowthBytes": 39755776,
+      "toleranceBytes": 16777216,
+      "assessment": "plateau",
+      "epochs": [
+        {
+          "epoch": 1,
+          "scans": 2000,
+          "inserts": 100,
+          "scannedEntries": 16725,
+          "durationMs": 1574.9615000000003,
+          "scansPerSecond": 1269.8723111644313,
+          "p50Ms": 0.7354000000004817,
+          "p95Ms": 1.4691000000002532,
+          "p99Ms": 2.147200000000339,
+          "maxLatencyMs": 3.9731999999994514,
+          "blockCacheHitRate": 0.005880804002457649,
+          "startHeapUsedBytes": 14726136,
+          "endHeapUsedBytes": 15766312,
+          "heapDeltaBytes": 1040176,
+          "startRssBytes": 122265600,
+          "endRssBytes": 143941632,
+          "rssDeltaBytes": 21676032
+        },
+        {
+          "epoch": 2,
+          "scans": 2000,
+          "inserts": 100,
+          "scannedEntries": 16642,
+          "durationMs": 1417.7997000000005,
+          "scansPerSecond": 1410.6364954090477,
+          "p50Ms": 0.6405000000004293,
+          "p95Ms": 1.5236999999997352,
+          "p99Ms": 2.2006000000001222,
+          "maxLatencyMs": 3.7843999999995503,
+          "blockCacheHitRate": 0.005993301604089547,
+          "startHeapUsedBytes": 19206584,
+          "endHeapUsedBytes": 10693664,
+          "heapDeltaBytes": -8512920,
+          "startRssBytes": 143953920,
+          "endRssBytes": 150781952,
+          "rssDeltaBytes": 6828032
+        },
+        {
+          "epoch": 3,
+          "scans": 2000,
+          "inserts": 100,
+          "scannedEntries": 17100,
+          "durationMs": 1411.9638999999997,
+          "scansPerSecond": 1416.4668091018477,
+          "p50Ms": 0.632499999999709,
+          "p95Ms": 1.5146999999997206,
+          "p99Ms": 2.2830999999996493,
+          "maxLatencyMs": 4.457800000000134,
+          "blockCacheHitRate": 0.006467093904544524,
+          "startHeapUsedBytes": 12630864,
+          "endHeapUsedBytes": 23894040,
+          "heapDeltaBytes": 11263176,
+          "startRssBytes": 151228416,
+          "endRssBytes": 154664960,
+          "rssDeltaBytes": 3436544
+        },
+        {
+          "epoch": 4,
+          "scans": 2000,
+          "inserts": 100,
+          "scannedEntries": 17094,
+          "durationMs": 1385.1201999999994,
+          "scansPerSecond": 1443.9180079822681,
+          "p50Ms": 0.6152000000001863,
+          "p95Ms": 1.5372999999999593,
+          "p99Ms": 2.2052999999996246,
+          "maxLatencyMs": 3.9151999999994587,
+          "blockCacheHitRate": 0.010767749277772914,
+          "startHeapUsedBytes": 14433496,
+          "endHeapUsedBytes": 12377424,
+          "heapDeltaBytes": -2056072,
+          "startRssBytes": 155033600,
+          "endRssBytes": 162996224,
+          "rssDeltaBytes": 7962624
+        },
+        {
+          "epoch": 5,
+          "scans": 2000,
+          "inserts": 100,
+          "scannedEntries": 16849,
+          "durationMs": 1443.1479,
+          "scansPerSecond": 1385.8593426217785,
+          "p50Ms": 0.6538000000000466,
+          "p95Ms": 1.5676000000003114,
+          "p99Ms": 2.2223999999987427,
+          "maxLatencyMs": 3.7661000000007334,
+          "blockCacheHitRate": 0.008522643782878302,
+          "startHeapUsedBytes": 14353072,
+          "endHeapUsedBytes": 12671496,
+          "heapDeltaBytes": -1681576,
+          "startRssBytes": 163020800,
+          "endRssBytes": 162021376,
+          "rssDeltaBytes": -999424
+        }
+      ]
+    }
+  },
+  "tsdb": {
+    "benchmark": "tsdb-stress",
+    "mode": "full",
+    "seriesCount": 64,
+    "samplesPerSeries": 1000,
+    "totalSamples": 64000,
+    "instantQueryCount": 200,
+    "rangeQueryCount": 200,
+    "metrics": {
+      "samplesPerSecond": 238361.62139533824,
+      "ingestDurationMs": 268.499600000001,
+      "coldInstantQueryMs": 1.3571000000010827,
+      "coldRangeAggregationMs": 7.239600000000792,
+      "instantQuery": {
+        "p50Ms": 0.008200000000215368,
+        "p95Ms": 0.030299999998533167,
+        "p99Ms": 0.059300000000803266,
+        "maxLatencyMs": 0.14919999999983702
+      },
+      "rangeAggregation": {
+        "p50Ms": 0.3526000000001659,
+        "p95Ms": 0.5851999999995314,
+        "p99Ms": 0.7438000000001921,
+        "maxLatencyMs": 0.882499999999709
+      }
+    },
+    "queries": {
+      "instant": {
+        "queryCount": 200,
+        "coldQueryMs": 1.3571000000010827,
+        "warmQueryCount": 199,
+        "warm": {
+          "p50Ms": 0.008200000000215368,
+          "p95Ms": 0.030299999998533167,
+          "p99Ms": 0.059300000000803266,
+          "maxLatencyMs": 0.14919999999983702
+        }
+      },
+      "rangeAggregation": {
+        "queryCount": 200,
+        "coldQueryMs": 7.239600000000792,
+        "warmQueryCount": 199,
+        "warm": {
+          "p50Ms": 0.3526000000001659,
+          "p95Ms": 0.5851999999995314,
+          "p99Ms": 0.7438000000001921,
+          "maxLatencyMs": 0.882499999999709
+        }
+      }
+    },
+    "rootCause": {
+      "expression": "avg by (region) (avg_over_time(telemetry[5m]))",
+      "finding": "Head range selection previously copied and sorted every historical sample per series on every query.",
+      "fix": "Timestamp order is maintained on ingest; range and instant lookup now use binary-search boundaries."
+    }
+  },
+  "raft": {
+    "mode": "full",
+    "scenarios": [
+      {
+        "scenario": "clean",
+        "mode": "full",
+        "scheduling": "saturated",
+        "inFlight": 64,
+        "maximumInFlight": 64,
+        "seed": 702712,
+        "operationCount": 500,
+        "committed": 500,
+        "rejected": 0,
+        "incomplete": 0,
+        "events": 870,
+        "finalVirtualTimeMs": 109,
+        "metrics": {
+          "virtualConsensusCommitsPerSecond": 12500,
+          "wallClockSimulationSpeed": 0.09062448882124254,
+          "wallClockCommitsPerSecond": 1132.8061102655317,
+          "simulationEventsPerSecond": 1900.848653025562,
+          "successfulCommitRatio": 1,
+          "virtualDurationMs": 40,
+          "wallDurationMs": 441.381800000001,
+          "commitLatency": {
+            "p50Ms": 5,
+            "p95Ms": 7,
+            "p99Ms": 7,
+            "maxLatencyMs": 7
+          }
+        },
+        "network": {
+          "minLatencyMs": 1,
+          "maxLatencyMs": 3,
+          "dropRate": 0,
+          "duplicateRate": 0,
+          "reorderProbability": 0,
+          "droppedLinks": [],
+          "stats": {
+            "sent": 346,
+            "scheduled": 346,
+            "delivered": 337,
+            "dropped": 0,
+            "blocked": 0,
+            "duplicated": 0,
+            "reordered": 0
+          }
+        }
+      },
+      {
+        "scenario": "faulty",
+        "mode": "full",
+        "scheduling": "saturated",
+        "inFlight": 64,
+        "maximumInFlight": 64,
+        "seed": 702813,
+        "operationCount": 500,
+        "committed": 500,
+        "rejected": 0,
+        "incomplete": 0,
+        "events": 950,
+        "finalVirtualTimeMs": 154,
+        "metrics": {
+          "virtualConsensusCommitsPerSecond": 6410.25641025641,
+          "wallClockSimulationSpeed": 0.17081285677714292,
+          "wallClockCommitsPerSecond": 1094.9542101098905,
+          "simulationEventsPerSecond": 2001.57629608088,
+          "successfulCommitRatio": 1,
+          "virtualDurationMs": 78,
+          "wallDurationMs": 456.6400999999987,
+          "commitLatency": {
+            "p50Ms": 9,
+            "p95Ms": 14,
+            "p99Ms": 14,
+            "maxLatencyMs": 14
+          }
+        },
+        "network": {
+          "minLatencyMs": 1,
+          "maxLatencyMs": 7,
+          "dropRate": 0.025,
+          "duplicateRate": 0.08,
+          "reorderProbability": 0.25,
+          "droppedLinks": [],
+          "stats": {
+            "sent": 357,
+            "scheduled": 375,
+            "delivered": 360,
+            "dropped": 5,
+            "blocked": 0,
+            "duplicated": 23,
+            "reordered": 97
+          }
+        }
+      }
+    ]
+  }
+}

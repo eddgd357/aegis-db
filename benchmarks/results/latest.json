@@ -1,0 +1,478 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-22T05:22:13.003Z",
+  "mode": "quick",
+  "seed": 714261,
+  "environment": {
+    "node": "v24.18.0",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "ycsb": {
+    "mode": "quick",
+    "workloads": [
+      {
+        "workload": "A",
+        "description": "Update-heavy",
+        "mode": "quick",
+        "seed": 714261,
+        "distribution": "zipfian",
+        "recordCount": 48,
+        "operationCount": 100,
+        "operations": {
+          "read": 50,
+          "update": 50,
+          "insert": 0,
+          "scan": 0,
+          "rmw": 0
+        },
+        "metrics": {
+          "opsPerSec": 26550.5522514869,
+          "durationMs": 3.76639999999999,
+          "p50Ms": 0.03190000000000737,
+          "p95Ms": 0.10729999999999507,
+          "p99Ms": 0.13390000000001123,
+          "maxLatencyMs": 0.1963000000000079,
+          "writeAmplification": 1.415877640203933,
+          "blockCacheHitRate": 1,
+          "rssDeltaBytes": 282624,
+          "heapDeltaBytes": 539032
+        },
+        "storage": {
+          "logicalWriteBytes": 4119,
+          "physicalWriteBytes": 5832,
+          "blockCache": {
+            "capacity": 2097152,
+            "capacityBytes": 2097152,
+            "byteSize": 2996,
+            "size": 1,
+            "hits": 21,
+            "misses": 0,
+            "evictions": 0,
+            "lookups": 21,
+            "hitRate": 1
+          },
+          "compaction": {
+            "compactionsCompleted": 0,
+            "trivialMoves": 0,
+            "bytesRead": 0,
+            "bytesWritten": 0,
+            "tombstonesDropped": 0,
+            "versionsDropped": 0,
+            "durationMs": 0,
+            "lastCompactionDurationMs": 0,
+            "failures": 0,
+            "logicalBytesFlushed": 2124,
+            "writeAmplification": 0
+          }
+        }
+      },
+      {
+        "workload": "B",
+        "description": "Read-mostly",
+        "mode": "quick",
+        "seed": 715262,
+        "distribution": "zipfian",
+        "recordCount": 48,
+        "operationCount": 100,
+        "operations": {
+          "read": 95,
+          "update": 5,
+          "insert": 0,
+          "scan": 0,
+          "rmw": 0
+        },
+        "metrics": {
+          "opsPerSec": 50030.01801080677,
+          "durationMs": 1.9987999999999886,
+          "p50Ms": 0.007999999999995566,
+          "p95Ms": 0.08209999999999695,
+          "p99Ms": 0.26069999999999993,
+          "maxLatencyMs": 0.43089999999999407,
+          "writeAmplification": 2.515738498789346,
+          "blockCacheHitRate": 0.9848484848484849,
+          "rssDeltaBytes": 434176,
+          "heapDeltaBytes": 575200
+        },
+        "storage": {
+          "logicalWriteBytes": 413,
+          "physicalWriteBytes": 1039,
+          "blockCache": {
+            "capacity": 2097152,
+            "capacityBytes": 2097152,
+            "byteSize": 3364,
+            "size": 2,
+            "hits": 65,
+            "misses": 1,
+            "evictions": 0,
+            "lookups": 66,
+            "hitRate": 0.9848484848484849
+          },
+          "compaction": {
+            "compactionsCompleted": 0,
+            "trivialMoves": 0,
+            "bytesRead": 0,
+            "bytesWritten": 0,
+            "tombstonesDropped": 0,
+            "versionsDropped": 0,
+            "durationMs": 0,
+            "lastCompactionDurationMs": 0,
+            "failures": 0,
+            "logicalBytesFlushed": 1532,
+            "writeAmplification": 0
+          }
+        }
+      },
+      {
+        "workload": "C",
+        "description": "Read-only",
+        "mode": "quick",
+        "seed": 716263,
+        "distribution": "zipfian",
+        "recordCount": 48,
+        "operationCount": 100,
+        "operations": {
+          "read": 100,
+          "update": 0,
+          "insert": 0,
+          "scan": 0,
+          "rmw": 0
+        },
+        "metrics": {
+          "opsPerSec": 111049.41699056156,
+          "durationMs": 0.9004999999999939,
+          "p50Ms": 0.0072999999999865395,
+          "p95Ms": 0.011799999999993815,
+          "p99Ms": 0.022899999999992815,
+          "maxLatencyMs": 0.11000000000001364,
+          "writeAmplification": 1,
+          "blockCacheHitRate": 0.99,
+          "rssDeltaBytes": 167936,
+          "heapDeltaBytes": 500968
+        },
+        "storage": {
+          "logicalWriteBytes": 0,
+          "physicalWriteBytes": 0,
+          "blockCache": {
+            "capacity": 2097152,
+            "capacityBytes": 2097152,
+            "byteSize": 3364,
+            "size": 2,
+            "hits": 99,
+            "misses": 1,
+            "evictions": 0,
+            "lookups": 100,
+            "hitRate": 0.99
+          },
+          "compaction": {
+            "compactionsCompleted": 0,
+            "trivialMoves": 0,
+            "bytesRead": 0,
+            "bytesWritten": 0,
+            "tombstonesDropped": 0,
+            "versionsDropped": 0,
+            "durationMs": 0,
+            "lastCompactionDurationMs": 0,
+            "failures": 0,
+            "logicalBytesFlushed": 961,
+            "writeAmplification": 0
+          }
+        }
+      },
+      {
+        "workload": "D",
+        "description": "Read-latest",
+        "mode": "quick",
+        "seed": 717264,
+        "distribution": "zipfian",
+        "recordCount": 53,
+        "operationCount": 100,
+        "operations": {
+          "read": 95,
+          "update": 0,
+          "insert": 5,
+          "scan": 0,
+          "rmw": 0
+        },
+        "metrics": {
+          "opsPerSec": 68068.88571234101,
+          "durationMs": 1.4690999999999974,
+          "p50Ms": 0.007699999999999818,
+          "p95Ms": 0.07900000000000773,
+          "p99Ms": 0.11410000000000764,
+          "maxLatencyMs": 0.12089999999997758,
+          "writeAmplification": 2.673972602739726,
+          "blockCacheHitRate": 0.9863013698630136,
+          "rssDeltaBytes": 937984,
+          "heapDeltaBytes": 864152
+        },
+        "storage": {
+          "logicalWriteBytes": 365,
+          "physicalWriteBytes": 976,
+          "blockCache": {
+            "capacity": 2097152,
+            "capacityBytes": 2097152,
+            "byteSize": 3364,
+            "size": 2,
+            "hits": 72,
+            "misses": 1,
+            "evictions": 0,
+            "lookups": 73,
+            "hitRate": 0.9863013698630136
+          },
+          "compaction": {
+            "compactionsCompleted": 0,
+            "trivialMoves": 0,
+            "bytesRead": 0,
+            "bytesWritten": 0,
+            "tombstonesDropped": 0,
+            "versionsDropped": 0,
+            "durationMs": 0,
+            "lastCompactionDurationMs": 0,
+            "failures": 0,
+            "logicalBytesFlushed": 1517,
+            "writeAmplification": 0
+          }
+        }
+      },
+      {
+        "workload": "E",
+        "description": "Short range scan",
+        "mode": "quick",
+        "seed": 718265,
+        "distribution": "zipfian",
+        "recordCount": 53,
+        "operationCount": 100,
+        "operations": {
+          "read": 0,
+          "update": 0,
+          "insert": 5,
+          "scan": 95,
+          "rmw": 0
+        },
+        "metrics": {
+          "opsPerSec": 18141.247755020555,
+          "durationMs": 5.51230000000001,
+          "p50Ms": 0.03300000000001546,
+          "p95Ms": 0.11570000000000391,
+          "p99Ms": 0.3283000000000129,
+          "maxLatencyMs": 0.816299999999984,
+          "writeAmplification": 2.6684931506849314,
+          "blockCacheHitRate": 0.9897959183673469,
+          "rssDeltaBytes": 2928640,
+          "heapDeltaBytes": 871496
+        },
+        "storage": {
+          "logicalWriteBytes": 365,
+          "physicalWriteBytes": 974,
+          "blockCache": {
+            "capacity": 2097152,
+            "capacityBytes": 2097152,
+            "byteSize": 3364,
+            "size": 2,
+            "hits": 97,
+            "misses": 1,
+            "evictions": 0,
+            "lookups": 98,
+            "hitRate": 0.9897959183673469
+          },
+          "compaction": {
+            "compactionsCompleted": 0,
+            "trivialMoves": 0,
+            "bytesRead": 0,
+            "bytesWritten": 0,
+            "tombstonesDropped": 0,
+            "versionsDropped": 0,
+            "durationMs": 0,
+            "lastCompactionDurationMs": 0,
+            "failures": 0,
+            "logicalBytesFlushed": 1515,
+            "writeAmplification": 0
+          }
+        }
+      },
+      {
+        "workload": "F",
+        "description": "Read-modify-write",
+        "mode": "quick",
+        "seed": 719266,
+        "distribution": "zipfian",
+        "recordCount": 48,
+        "operationCount": 100,
+        "operations": {
+          "read": 50,
+          "update": 0,
+          "insert": 0,
+          "scan": 0,
+          "rmw": 50
+        },
+        "metrics": {
+          "opsPerSec": 20838.108733251604,
+          "durationMs": 4.798899999999946,
+          "p50Ms": 0.030399999999985994,
+          "p95Ms": 0.10660000000001446,
+          "p99Ms": 0.13299999999998136,
+          "maxLatencyMs": 1.0871999999999957,
+          "writeAmplification": 2.1759868421052633,
+          "blockCacheHitRate": 1,
+          "rssDeltaBytes": 81920,
+          "heapDeltaBytes": 1456936
+        },
+        "storage": {
+          "logicalWriteBytes": 1216,
+          "physicalWriteBytes": 2646,
+          "blockCache": {
+            "capacity": 2097152,
+            "capacityBytes": 2097152,
+            "byteSize": 2996,
+            "size": 1,
+            "hits": 19,
+            "misses": 0,
+            "evictions": 0,
+            "lookups": 19,
+            "hitRate": 1
+          },
+          "compaction": {
+            "compactionsCompleted": 0,
+            "trivialMoves": 0,
+            "bytesRead": 0,
+            "bytesWritten": 0,
+            "tombstonesDropped": 0,
+            "versionsDropped": 0,
+            "durationMs": 0,
+            "lastCompactionDurationMs": 0,
+            "failures": 0,
+            "logicalBytesFlushed": 1841,
+            "writeAmplification": 0
+          }
+        }
+      }
+    ]
+  },
+  "tsdb": {
+    "benchmark": "tsdb",
+    "mode": "quick",
+    "seriesCount": 6,
+    "samplesPerSeries": 64,
+    "totalSamples": 384,
+    "compressedBytes": 3259,
+    "rawBytes": 6144,
+    "instantQueryCount": 16,
+    "rangeQueryCount": 12,
+    "metrics": {
+      "samplesPerSecond": 45078.35886599775,
+      "ingestDurationMs": 8.51849999999996,
+      "gorillaBytesPerSample": 8.486979166666666,
+      "gorillaCompressionRatio": 1.885240871432955,
+      "instantQuery": {
+        "p50Ms": 0.030100000000004457,
+        "p95Ms": 1.2060000000000173,
+        "p99Ms": 1.2060000000000173,
+        "maxLatencyMs": 1.2060000000000173
+      },
+      "rangeAggregation": {
+        "p50Ms": 0.09810000000004493,
+        "p95Ms": 6.3081000000000245,
+        "p99Ms": 6.3081000000000245,
+        "maxLatencyMs": 6.3081000000000245
+      }
+    }
+  },
+  "raft": {
+    "mode": "quick",
+    "scenarios": [
+      {
+        "scenario": "clean",
+        "mode": "quick",
+        "scheduling": "paced",
+        "inFlight": null,
+        "maximumInFlight": 20,
+        "seed": 714261,
+        "operationCount": 20,
+        "committed": 20,
+        "rejected": 0,
+        "incomplete": 0,
+        "events": 334,
+        "finalVirtualTimeMs": 244,
+        "metrics": {
+          "virtualConsensusCommitsPerSecond": 104.16666666666667,
+          "wallClockSimulationSpeed": 3.917567843297287,
+          "wallClockCommitsPerSecond": 408.07998367680074,
+          "simulationEventsPerSecond": 6304.835747806571,
+          "successfulCommitRatio": 1,
+          "virtualDurationMs": 192,
+          "wallDurationMs": 49.00999999999999,
+          "commitLatency": {
+            "p50Ms": 3,
+            "p95Ms": 5,
+            "p99Ms": 5,
+            "maxLatencyMs": 5
+          }
+        },
+        "network": {
+          "minLatencyMs": 1,
+          "maxLatencyMs": 3,
+          "dropRate": 0,
+          "duplicateRate": 0,
+          "reorderProbability": 0,
+          "droppedLinks": [],
+          "stats": {
+            "sent": 177,
+            "scheduled": 177,
+            "delivered": 175,
+            "dropped": 0,
+            "blocked": 0,
+            "duplicated": 0,
+            "reordered": 0
+          }
+        }
+      },
+      {
+        "scenario": "faulty",
+        "mode": "quick",
+        "scheduling": "paced",
+        "inFlight": null,
+        "maximumInFlight": 20,
+        "seed": 714362,
+        "operationCount": 20,
+        "committed": 20,
+        "rejected": 0,
+        "incomplete": 0,
+        "events": 359,
+        "finalVirtualTimeMs": 264,
+        "metrics": {
+          "virtualConsensusCommitsPerSecond": 104.16666666666667,
+          "wallClockSimulationSpeed": 4.261751446664848,
+          "wallClockCommitsPerSecond": 443.93244236092164,
+          "simulationEventsPerSecond": 7302.6886768371605,
+          "successfulCommitRatio": 1,
+          "virtualDurationMs": 192,
+          "wallDurationMs": 45.05189999999999,
+          "commitLatency": {
+            "p50Ms": 8,
+            "p95Ms": 12,
+            "p99Ms": 13,
+            "maxLatencyMs": 13
+          }
+        },
+        "network": {
+          "minLatencyMs": 1,
+          "maxLatencyMs": 7,
+          "dropRate": 0.025,
+          "duplicateRate": 0.08,
+          "reorderProbability": 0.25,
+          "droppedLinks": [],
+          "stats": {
+            "sent": 187,
+            "scheduled": 193,
+            "delivered": 189,
+            "dropped": 3,
+            "blocked": 0,
+            "duplicated": 9,
+            "reordered": 50
+          }
+        }
+      }
+    ]
+  }
+}

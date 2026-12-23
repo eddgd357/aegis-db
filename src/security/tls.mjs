@@ -1,0 +1,108 @@
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const DEFAULT_OPENSSL_CANDIDATES = [
+  'openssl',
+  'C:\\Program Files\\Git\\usr\\bin\\openssl.exe',
+];
+
+/**
+ * Loads TLS server options from inline PEM strings/Buffers or file paths.
+ * Enforces TLSv1.2+ by default.
+ *
+ * @param {object} tlsOptions
+ * @returns {import('node:tls').TlsOptions}
+ */
+export function loadTlsOptions(tlsOptions) {
+  if (tlsOptions === null || typeof tlsOptions !== 'object' || Array.isArray(tlsOptions)) {
+    throw new TypeError('tls options must be an object');
+  }
+  const readField = (inline, filePath, name) => {
+    if (inline !== undefined && filePath !== undefined) {
+      throw new TypeError(`Provide either tls.${name} or tls.${name}Path, not both`);
+    }
+    if (filePath !== undefined) {
+      if (typeof filePath !== 'string' || filePath.length === 0) {
+        throw new TypeError(`tls.${name}Path must be a non-empty string`);
+      }
+      return fs.readFileSync(filePath);
+    }
+    return inline;
+  };
+  const key = readField(tlsOptions.key, tlsOptions.keyPath, 'key');
+  const cert = readField(tlsOptions.cert, tlsOptions.certPath, 'cert');
+  const ca = readField(tlsOptions.ca, tlsOptions.caPath, 'ca');
+  if (!key || !cert) {
+    throw new TypeError('tls requires both key/keyPath and cert/certPath');
+  }
+  const minVersion = tlsOptions.minVersion ?? 'TLSv1.2';
+  if (!['TLSv1.2', 'TLSv1.3'].includes(minVersion)) {
+    throw new RangeError('tls.minVersion must be TLSv1.2 or TLSv1.3');
+  }
+  /** @type {import('node:tls').TlsOptions} */
+  const resolved = { key, cert, minVersion };
+  if (ca !== undefined) resolved.ca = ca;
+  if (tlsOptions.passphrase !== undefined) resolved.passphrase = tlsOptions.passphrase;
+  if (tlsOptions.requestCert !== undefined) resolved.requestCert = Boolean(tlsOptions.requestCert);
+  if (tlsOptions.rejectUnauthorized !== undefined) resolved.rejectUnauthorized = Boolean(tlsOptions.rejectUnauthorized);
+  return resolved;
+}
+
+/** @returns {string} */
+function findOpenSsl() {
+  for (const candidate of DEFAULT_OPENSSL_CANDIDATES) {
+    try {
+      execFileSync(candidate, ['version'], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+      return candidate;
+    } catch {
+      // try next candidate
+    }
+  }
+  throw new Error('OpenSSL binary was not found; provide existing keyPath/certPath or install OpenSSL');
+}
+
+/**
+ * Generates a local self-signed RSA-2048 X.509 certificate for localhost/127.0.0.1.
+ *
+ * @param {string} directory
+ * @param {{ commonName?: string, days?: number, overwrite?: boolean }} [options]
+ * @returns {{ keyPath: string, certPath: string, key: Buffer, cert: Buffer }}
+ */
+export function generateSelfSignedCert(directory, options = {}) {
+  if (typeof directory !== 'string' || directory.length === 0) {
+    throw new TypeError('certificate directory must be a non-empty string');
+  }
+  const commonName = options.commonName ?? 'localhost';
+  const days = options.days ?? 365;
+  const overwrite = options.overwrite ?? false;
+  if (!Number.isSafeInteger(days) || days < 1 || days > 3650) {
+    throw new RangeError('certificate days must be between 1 and 3650');
+  }
+  fs.mkdirSync(directory, { recursive: true });
+  const keyPath = path.join(directory, 'server.key.pem');
+  const certPath = path.join(directory, 'server.cert.pem');
+  if (!overwrite && fs.existsSync(keyPath) && fs.existsSync(certPath)) {
+    return {
+      keyPath,
+      certPath,
+      key: fs.readFileSync(keyPath),
+      cert: fs.readFileSync(certPath),
+    };
+  }
+  const openssl = findOpenSsl();
+  execFileSync(openssl, [
+    'req', '-x509', '-newkey', 'rsa:2048', '-sha256', '-nodes',
+    '-keyout', keyPath,
+    '-out', certPath,
+    '-days', String(days),
+    '-subj', `/CN=${commonName}`,
+    '-addext', 'subjectAltName=DNS:localhost,IP:127.0.0.1',
+  ], { stdio: 'pipe', windowsHide: true, timeout: 30_000 });
+  return {
+    keyPath,
+    certPath,
+    key: fs.readFileSync(keyPath),
+    cert: fs.readFileSync(certPath),
+  };
+}

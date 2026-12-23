@@ -1,0 +1,8 @@
+node_modules/
+logs/
+*.log
+*.tmp
+data/
+aegis-data/
+*.pem
+*.key
