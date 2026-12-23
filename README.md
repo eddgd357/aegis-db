@@ -1,6 +1,25 @@
 # AegisDB
 
-AegisDB is a zero-dependency Node.js 24 database engineering suite. It combines an MVCC LSM key/value store, Gorilla-compressed time-series storage, SQL and PromQL engines, full-text/graph/vector/geospatial/columnar indexes, change data capture, deterministic Raft simulation, and HTTP/RESP/binary-RPC protocols. Source modules use ESM and JSDoc types and depend only on `node:*` built-ins.
+[![Tests](https://github.com/eddgd357-afk/aegis-db/actions/workflows/test.yml/badge.svg)](https://github.com/eddgd357-afk/aegis-db/actions/workflows/test.yml)
+
+AegisDB is a zero-dependency Node.js 24 database engineering suite. It combines an MVCC LSM key/value store with crash-safe group commit, Gorilla-compressed time-series storage, SQL and PromQL engines, full-text/graph/vector/geospatial/columnar indexes, change data capture, deterministic Raft simulation, and TLS-capable HTTP/RESP/binary-RPC protocols. Source modules use ESM and JSDoc types and depend only on `node:*` built-ins.
+
+> **New here?** Open the offline [Interactive Showcase](docs/showcase.html) in a browser, double-click `AegisDB-Start.bat` on Windows, or read the plain-language Chinese guide in [START_HERE.md](START_HERE.md).
+
+## Verified highlights
+
+Measured on Node.js v24.18.0 (`win32/x64`, deterministic seed `714261`):
+
+| Check | Result | Details |
+|---|---|---|
+| Durable group commit (`syncOnWrite: true`) | **20.1x faster** | `495 → 9,950 puts/s` (`c=32`, 640 × 1 KiB); WAL `fsync`s `640 → 20` |
+| OS hard-kill crash endurance | **100 / 100 passed** | 60.4 s, **20,688** WAL records replayed, **579** in-flight writes checked, **0** mismatches |
+| Cold-disk YCSB (10k × 1.5 KiB, L4) | **11,596 reads/s** | P50 `0.071 ms`, P99 `0.390 ms` at `0.74%` cache hit rate |
+| Workload E soak (10k scans, 5 epochs) | **Heap plateau** | `-2.05 MB` net heap delta start-to-end |
+| TSDB queries (64k samples) | **0.008 / 0.353 ms** | Warm P50 instant / range agg (warm P99: `0.059 / 0.744 ms`) |
+| Saturated Raft (500 ops, 64 in-flight) | **12,500 v/s** | Clean `500/500` (P99 `7 ms`); faulty `6,410 v/s` (`500/500`, P99 `14 ms`) |
+
+Full raw reports: [benchmarks/REPORT.md](benchmarks/REPORT.md), [benchmarks/STRESS_REPORT.md](benchmarks/STRESS_REPORT.md), and [benchmarks/CRASH_REPORT.md](benchmarks/CRASH_REPORT.md).
 
 ## Quick start
 
@@ -162,4 +181,8 @@ By default, `run-all.mjs` rewrites `benchmarks/REPORT.md` and `benchmarks/result
 - [Security and correctness audit](docs/AUDIT_REPORT.md) — reviewed findings, fixes, limits, and regression coverage.
 - [Optimization log](docs/OPTIMIZATION_LOG.md) — profiling methodology and before/after measurements.
 - [Benchmark report](benchmarks/REPORT.md) — checked-in quick YCSB, TSDB, and Raft measurements.
+- [Realistic stress report](benchmarks/STRESS_REPORT.md) — cold-disk YCSB, Workload E soak, 64k-sample TSDB, and saturated Raft results.
+- [Crash-endurance report](benchmarks/CRASH_REPORT.md) — 100 consecutive real OS hard-kill recovery cycles with 0 mismatches.
+- [Interactive showcase](docs/showcase.html) — offline bilingual browser overview with benchmark charts and copyable quick-start commands.
+- [Quick start (中文入门)](START_HERE.md) — plain-language guide for `AegisDB-Start.bat`, TLS/auth, and crash testing.
 - [Game backend example](examples/game-backend/README.md) — HTTP API, embedded service, conservation checks, and load simulator.

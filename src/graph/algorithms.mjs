@@ -1,4 +1,5 @@
 import { VertexNotFoundError } from './graph-store.mjs';
+import { assertOptions } from '../common/utils.mjs';
 
 /** @typedef {import('./graph-store.mjs').VertexId} VertexId */
 /** @typedef {import('./graph-store.mjs').EdgeId} EdgeId */
@@ -19,13 +20,6 @@ export class GraphCycleError extends GraphAlgorithmError {
   constructor(cycle) {
     super(`Graph contains a cycle: ${cycle.map(String).join(' -> ')}`);
     this.cycle = [...cycle];
-  }
-}
-
-/** @param {unknown} value @param {string} name @returns {asserts value is object} */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
   }
 }
 

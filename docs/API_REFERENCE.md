@@ -11,6 +11,16 @@ This reference covers the public exports in `src/` at package version `0.1.0`. M
 - Matchers are `{ label, operator, value }`; `name` aliases `label` and `op` aliases `operator`. Operators are `=`, `!=`, `=~`, and `!~`, and all three fields must be strings. A TSDB `Series` is `{ labels: Record<string,string>, samples: Array<{ timestamp: number, value: number }> }`; timestamps are milliseconds.
 - Every exported default is the same value as the named class or function identified in its module section. Alias names are listed explicitly and have identical constructors, methods, and return types to their canonical export.
 
+## `src/common/utils.mjs`
+
+Internal shared helpers imported via relative ESM paths; there is no default export. These helpers have zero external dependencies and use Node.js built-ins only.
+
+| Export | Signature and return |
+|---|---|
+| `assertOptions` | `(value, name) → void`; throws `TypeError` with message `` `${name} must be an object` `` unless `value` is a non-null object and not an array. |
+| `toBytes` | `(value, name) → Buffer`; copies a UTF-8 `string`, `Buffer`, or `Uint8Array` into a new `Buffer`. Throws `TypeError` with message `` `${name} must be a string, Buffer, or Uint8Array` `` for any other type. |
+| `syncDirectory` | `(directory) → Promise<void>`; opens the directory read-only, calls `sync()` on the handle, and closes it. Tolerates filesystem errors with codes `EPERM`, `EINVAL`, `EISDIR`, or `ENOTSUP` (platforms that do not support directory fsync) and rethrows other errors. |
+
 ## `src/storage/crc32.mjs`
 
 | Export | Signature and return |

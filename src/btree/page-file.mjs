@@ -3,6 +3,7 @@ import { promises as fs } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 
 import { crc32c } from '../storage/crc32.mjs';
+import { syncDirectory } from '../common/utils.mjs';
 
 export const PAGE_SIZE = 4096;
 export const PAGE_HEADER_SIZE = 32;
@@ -82,21 +83,6 @@ function assertSafeCount(value, name) {
 /** @param {number} pageId @param {number} nextPageId */
 function isValidPageReference(pageId, nextPageId) {
   return pageId === NO_PAGE || (pageId >= METADATA_PAGE_COUNT && pageId < nextPageId);
-}
-
-/** @param {string} directory */
-async function syncDirectory(directory) {
-  let handle;
-  try {
-    handle = await fs.open(directory, 'r');
-    await handle.sync();
-  } catch (error) {
-    if (!['EPERM', 'EINVAL', 'EISDIR', 'ENOTSUP'].includes(error?.code)) {
-      throw error;
-    }
-  } finally {
-    await handle?.close();
-  }
 }
 
 /** @param {Buffer | Uint8Array} page @returns {Buffer} */

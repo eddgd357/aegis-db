@@ -11,15 +11,9 @@ import {
   compareKeys,
   decodeInternalKey,
 } from './sstable.mjs';
+import { assertOptions, toBytes } from '../common/utils.mjs';
 
 const NUM_LEVELS = 7;
-
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
 
 /** @param {unknown} value @param {string} name @returns {asserts value is number} */
 function assertNonNegativeInteger(value, name) {
@@ -34,17 +28,6 @@ function assertLevel(value, name = 'level') {
   if (value >= NUM_LEVELS) {
     throw new RangeError(`${name} must be between 0 and ${NUM_LEVELS - 1}`);
   }
-}
-
-/** @param {unknown} value @param {string} name @returns {Buffer} */
-function toBytes(value, name) {
-  if (typeof value === 'string') {
-    return Buffer.from(value);
-  }
-  if (value instanceof Uint8Array) {
-    return Buffer.from(value);
-  }
-  throw new TypeError(`${name} must be a string, Buffer, or Uint8Array`);
 }
 
 /** @param {number} fileNumber @returns {string} */

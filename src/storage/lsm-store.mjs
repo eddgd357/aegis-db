@@ -31,6 +31,7 @@ import {
   encodeDelete,
   encodePut,
 } from './wal.mjs';
+import { assertOptions, syncDirectory, toBytes } from '../common/utils.mjs';
 
 const DEFAULT_WRITE_BUFFER_SIZE = 4 * 1024 * 1024;
 const DEFAULT_BLOCK_CACHE_SIZE = 8 * 1024 * 1024;
@@ -44,29 +45,11 @@ const TRANSACTION_WRITE = Symbol('transactionWrite');
  *   | { type: 'delete', key: UserKey }} StoreOperation */
 /** @typedef {[Buffer, Buffer]} StoreEntry */
 
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
-
 /** @param {unknown} value @param {string} name @returns {asserts value is number} */
 function assertSequence(value, name) {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new RangeError(`${name} must be a non-negative safe integer`);
   }
-}
-
-/** @param {unknown} value @param {string} name @returns {Buffer} */
-function toBytes(value, name) {
-  if (typeof value === 'string') {
-    return Buffer.from(value);
-  }
-  if (value instanceof Uint8Array) {
-    return Buffer.from(value);
-  }
-  throw new TypeError(`${name} must be a string, Buffer, or Uint8Array`);
 }
 
 /** @param {number} number @returns {string} */
@@ -98,21 +81,6 @@ function prefixSuccessor(prefix) {
     }
   }
   return null;
-}
-
-/** @param {string} directory */
-async function syncDirectory(directory) {
-  let handle;
-  try {
-    handle = await fs.open(directory, 'r');
-    await handle.sync();
-  } catch (error) {
-    if (!['EPERM', 'EINVAL', 'EISDIR', 'ENOTSUP'].includes(error?.code)) {
-      throw error;
-    }
-  } finally {
-    await handle?.close();
-  }
 }
 
 export class LSMStoreError extends Error {

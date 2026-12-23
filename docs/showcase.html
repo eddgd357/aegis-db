@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AegisDB · Interactive Showcase</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --panel: #121a30;
+    --panel-2: #18223d;
+    --border: rgba(148, 163, 184, 0.18);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-2: #34d399;
+    --warn: #fbbf24;
+    --shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    color: var(--text);
+    background:
+      radial-gradient(900px 480px at 15% -10%, rgba(56, 189, 248, 0.18), transparent 60%),
+      radial-gradient(760px 420px at 90% 10%, rgba(52, 211, 153, 0.12), transparent 60%),
+      var(--bg);
+    line-height: 1.55;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 36px 20px 72px; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 18px;
+    padding-bottom: 24px; border-bottom: 1px solid var(--border);
+  }
+  .brand h1 { margin: 0; font-size: clamp(2rem, 4vw, 2.8rem); letter-spacing: -0.03em; }
+  .brand h1 span { color: var(--accent); }
+  .brand p { margin: 8px 0 0; max-width: 660px; color: var(--muted); font-size: 1.02rem; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge {
+    padding: 5px 11px; border-radius: 999px; font-size: 0.78rem; font-weight: 600;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .badge.ok { border-color: rgba(52, 211, 153, 0.4); color: var(--accent-2); }
+  .lang-btn {
+    cursor: pointer; background: var(--panel-2); color: var(--text);
+    border: 1px solid var(--border); border-radius: 10px; padding: 8px 14px; font-weight: 600;
+  }
+  .lang-btn:hover { border-color: var(--accent); }
+  .kpis {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px; margin: 26px 0 30px;
+  }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+    padding: 18px 20px; box-shadow: var(--shadow);
+  }
+  .kpi .label { color: var(--muted); font-size: 0.82rem; }
+  .kpi .val { font-size: 1.85rem; font-weight: 700; margin-top: 4px; letter-spacing: -0.02em; }
+  .kpi .val.green { color: var(--accent-2); }
+  .kpi .val.blue { color: var(--accent); }
+  .kpi .sub { color: var(--muted); font-size: 0.8rem; margin-top: 4px; }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px; }
+  .tab {
+    cursor: pointer; border: 1px solid var(--border); background: var(--panel);
+    color: var(--muted); padding: 9px 16px; border-radius: 10px; font-weight: 600;
+  }
+  .tab.active { background: var(--panel-2); color: var(--text); border-color: var(--accent); }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 18px;
+    padding: 24px; box-shadow: var(--shadow); display: none;
+  }
+  .panel.active { display: block; }
+  .panel h2 { margin: 0 0 8px; font-size: 1.35rem; }
+  .panel p.lead { margin: 0 0 18px; color: var(--muted); }
+  .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
+  .card {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+  }
+  .card h3 { margin: 0 0 6px; font-size: 1rem; color: var(--accent); }
+  .card p { margin: 0; font-size: 0.9rem; color: var(--muted); }
+  .bar-row { margin: 12px 0; }
+  .bar-head { display: flex; justify-content: space-between; font-size: 0.86rem; margin-bottom: 5px; }
+  .bar-track { height: 12px; border-radius: 999px; background: rgba(148, 163, 184, 0.14); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+  .bar-fill.muted { background: #475569; }
+  .bar-fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+  pre {
+    margin: 10px 0 0; padding: 14px 16px; border-radius: 12px; overflow-x: auto;
+    background: #070b16; border: 1px solid var(--border); font-family: var(--mono); font-size: 0.85rem; color: #cbd5e1;
+  }
+  .copy-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .copy-btn {
+    cursor: pointer; font-size: 0.78rem; padding: 4px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  }
+  .copy-btn:hover { border-color: var(--accent-2); color: var(--accent-2); }
+  table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.88rem; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  footer { margin-top: 30px; color: var(--muted); font-size: 0.82rem; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>Aegis<span>DB</span></h1>
+      <p data-en="Zero-dependency Node.js 24 embedded database suite combining LSM key-value storage, Gorilla TSDB, SQL/PromQL, HNSW vectors, Raft simulation, and encrypted HTTP/RESP servers."
+         data-zh="零外部依赖的 Node.js 24 嵌入式数据库套件，集合防断电键值存储、压缩时序库、SQL/PromQL 查询、向量/全文/图谱/地理索引、共识模拟与加密网页/快速通道服务。">
+        Zero-dependency Node.js 24 embedded database suite combining LSM key-value storage, Gorilla TSDB, SQL/PromQL, HNSW vectors, Raft simulation, and encrypted HTTP/RESP servers.
+      </p>
+    </div>
+    <div style="display:flex; flex-direction:column; align-items:flex-end; gap:10px;">
+      <button class="lang-btn" id="langBtn" type="button">中文 / English</button>
+      <div class="badges">
+        <span class="badge ok">0 npm deps</span>
+        <span class="badge">Node.js 24+</span>
+        <span class="badge ok">961+ tests</span>
+        <span class="badge ok">MIT</span>
+      </div>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi">
+      <div class="label" data-en="Group-commit speedup (syncOnWrite)" data-zh="防断电拼车合写提速">Group-commit speedup (syncOnWrite)</div>
+      <div class="val green">20.1x</div>
+      <div class="sub">495 → 9,950 puts/s (fsyncs: 640 → 20)</div>
+    </div>
+    <div class="kpi">
+      <div class="label" data-en="Hard-kill crash endurance" data-zh="强杀断电耐力实测">Hard-kill crash endurance</div>
+      <div class="val blue">100 / 100</div>
+      <div class="sub" data-en="0 lost, 0 corrupt · 20,688 WAL replayed" data-zh="0 丢失、0 损坏 · 重放 20,688 条日志">0 lost, 0 corrupt · 20,688 WAL replayed</div>
+    </div>
+    <div class="kpi">
+      <div class="label" data-en="Cold-disk reads (0.74% cache hit)" data-zh="冷盘真实读取（几乎不走缓存）">Cold-disk reads (0.74% cache hit)</div>
+      <div class="val">11,596/s</div>
+      <div class="sub">P50 0.071 ms · P99 0.390 ms · L4</div>
+    </div>
+    <div class="kpi">
+      <div class="label" data-en="Saturated Raft (500 ops, c=64)" data-zh="满载共识模拟（500 笔并发）">Saturated Raft (500 ops, c=64)</div>
+      <div class="val green">12,500/s</div>
+      <div class="sub" data-en="Clean virtual commits/s · faulty 6,410/s" data-zh="正常网络模拟速度 · 恶劣网络 6,410/s">Clean virtual commits/s · faulty 6,410/s</div>
+    </div>
+  </section>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab active" data-tab="perf" data-en="Measured Benchmarks" data-zh="实测性能">Measured Benchmarks</button>
+    <button class="tab" data-tab="arch" data-en="Architecture & Models" data-zh="架构与数据模型">Architecture & Models</button>
+    <button class="tab" data-tab="crash" data-en="Crash Durability" data-zh="防断电耐力">Crash Durability</button>
+    <button class="tab" data-tab="start" data-en="Quick Start" data-zh="快速上手">Quick Start</button>
+  </nav>
+
+  <section class="panel active" id="tab-perf">
+    <h2 data-en="Verified real measurements" data-zh="全部为本机真实实测数据">Verified real measurements</h2>
+    <p class="lead" data-en="Node.js v24.18.0 on win32/x64 · deterministic seed 714261 · zero synthetic padding." data-zh="实测环境：Node.js v24.18.0 (win32/x64) · 固定随机种子 714261 · 无虚构数字。">Node.js v24.18.0 on win32/x64 · deterministic seed 714261 · zero synthetic padding.</p>
+    <div class="grid-2">
+      <div class="card">
+        <h3 data-en="Concurrent durable writes (syncOnWrite=true, 1 KiB)" data-zh="并发防断电写入对比（每条 1 KB）">Concurrent durable writes (syncOnWrite=true, 1 KiB)</h3>
+        <div class="bar-row">
+          <div class="bar-head"><span>Serial (groupCommit=false, c=1)</span><span>490 puts/s</span></div>
+          <div class="bar-track"><div class="bar-fill muted" style="width:4.9%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>Concurrent (groupCommit=false, c=32)</span><span>495 puts/s</span></div>
+          <div class="bar-track"><div class="bar-fill warn" style="width:5.0%"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-head"><span>Concurrent (groupCommit=true, c=32)</span><span>9,950 puts/s</span></div>
+          <div class="bar-track"><div class="bar-fill" style="width:100%"></div></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3 data-en="YCSB quick throughput (ops/sec)" data-zh="YCSB 快速基准吞吐（次/秒）">YCSB quick throughput (ops/sec)</h3>
+        <div class="bar-row"><div class="bar-head"><span>A · Update-heavy</span><span>26,551</span></div><div class="bar-track"><div class="bar-fill" style="width:23.9%"></div></div></div>
+        <div class="bar-row"><div class="bar-head"><span>B · Read-mostly</span><span>50,030</span></div><div class="bar-track"><div class="bar-fill" style="width:45.1%"></div></div></div>
+        <div class="bar-row"><div class="bar-head"><span>C · Read-only</span><span>111,049</span></div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div></div>
+        <div class="bar-row"><div class="bar-head"><span>D · Read-latest</span><span>68,069</span></div><div class="bar-track"><div class="bar-fill" style="width:61.3%"></div></div></div>
+        <div class="bar-row"><div class="bar-head"><span>E · Short range scan</span><span>18,141</span></div><div class="bar-track"><div class="bar-fill" style="width:16.3%"></div></div></div>
+        <div class="bar-row"><div class="bar-head"><span>F · Read-modify-write</span><span>20,838</span></div><div class="bar-track"><div class="bar-fill" style="width:18.8%"></div></div></div>
+      </div>
+    </div>
+    <table style="margin-top:18px;">
+      <thead>
+        <tr>
+          <th data-en="Realistic Stress Workload" data-zh="真实压力体检项">Realistic Stress Workload</th>
+          <th class="num" data-en="Throughput" data-zh="吞吐">Throughput</th>
+          <th class="num">Warm P50</th>
+          <th class="num">Warm P99</th>
+          <th class="num" data-en="Notes" data-zh="说明">Notes</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr><td>Cold-disk YCSB (10k × 1.5 KiB)</td><td class="num">11,596 reads/s</td><td class="num">0.071 ms</td><td class="num">0.390 ms</td><td class="num">L4, 0.74% hit rate</td></tr>
+        <tr><td>Workload E soak (10k scans)</td><td class="num">5 epochs</td><td class="num">0.615–0.735 ms</td><td class="num">2.147–2.283 ms</td><td class="num">Heap plateau (-2.05 MB)</td></tr>
+        <tr><td>TSDB instant (64k samples)</td><td class="num">200 queries</td><td class="num">0.008 ms</td><td class="num">0.059 ms</td><td class="num">Binary-search bounds</td></tr>
+        <tr><td>TSDB range agg (64k samples)</td><td class="num">200 queries</td><td class="num">0.353 ms</td><td class="num">0.744 ms</td><td class="num">6.1x faster P50</td></tr>
+        <tr><td>Saturated Raft (clean)</td><td class="num">12,500 v/s</td><td class="num">5 ms</td><td class="num">7 ms</td><td class="num">500/500 committed</td></tr>
+        <tr><td>Saturated Raft (faulty)</td><td class="num">6,410 v/s</td><td class="num">9 ms</td><td class="num">14 ms</td><td class="num">500/500 committed</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="panel" id="tab-arch">
+    <h2 data-en="Unified engine, zero external packages" data-zh="一体化引擎，零外部依赖">Unified engine, zero external packages</h2>
+    <p class="lead" data-en="All subsystems share lifecycle management, coordinated checkpoints, and optional RBAC + TLS." data-zh="所有子引擎共享生命周期、协调快照备份，并支持可选权限登录与加密传输。">All subsystems share lifecycle management, coordinated checkpoints, and optional RBAC + TLS.</p>
+    <div class="grid-2">
+      <div class="card"><h3>LSMStore &amp; MVCC</h3><p data-en="Framed CRC32C WAL with group commit, SkipList MemTables, prefix-compressed SSTables, Bloom filters, LRU block cache, leveled compaction, and snapshots." data-zh="带校验和与拼车合写的预写日志、跳表内存表、压缩有序表、布隆过滤器、分层整理与事务快照。">Framed CRC32C WAL with group commit, SkipList MemTables, prefix-compressed SSTables, Bloom filters, LRU block cache, leveled compaction, and snapshots.</p></div>
+      <div class="card"><h3>TSDB &amp; PromQL</h3><p data-en="Gorilla delta-of-delta timestamps and XOR float compression, inverted label index, binary-search range boundaries, retention, and downsampling." data-zh="时间与浮点无损压缩、标签倒排索引、二分定位区间查询、过期清理与降采样汇总。">Gorilla delta-of-delta timestamps and XOR float compression, inverted label index, binary-search range boundaries, retention, and downsampling.</p></div>
+      <div class="card"><h3>SQL &amp; Auxiliary Models</h3><p data-en="Rule/cost-based SQL optimizer, vectorized executor, B+Tree, BM25 full-text search, property graph, HNSW vectors, RTree geo index, and column files." data-zh="SQL 规划执行器、B+树、全文搜索、属性关系图、HNSW 向量检索、地理空间索引与列式文件。">Rule/cost-based SQL optimizer, vectorized executor, B+Tree, BM25 full-text search, property graph, HNSW vectors, RTree geo index, and column files.</p></div>
+      <div class="card"><h3>Security, Protocols &amp; Consensus</h3><p data-en="HTTPS/TLS dashboard, RESP2/RESP3 over TLS, binary RPC, RBAC session tokens, governance rate/quota limits, CDC streaming, backups, and Raft chaos simulator." data-zh="加密网页监控、加密 RESP 通道、二进制 RPC、权限登录、限流配额、变更订阅、备份恢复与共识故障模拟。">HTTPS/TLS dashboard, RESP2/RESP3 over TLS, binary RPC, RBAC session tokens, governance rate/quota limits, CDC streaming, backups, and Raft chaos simulator.</p></div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-crash">
+    <h2 data-en="100 consecutive real hard kills — 0 mismatches" data-zh="连续 100 次真实强杀 —— 0 处出错">100 consecutive real hard kills — 0 mismatches</h2>
+    <p class="lead" data-en="Verified on 2026-12-24 with pre-logged PENDING intents and fsync-backed ACK verification." data-zh="2026-12-24 实测：每次写入前先落盘登记意图，确认后再登记结果，随机强杀后逐条核对。">Verified on 2026-12-24 with pre-logged PENDING intents and fsync-backed ACK verification.</p>
+    <div class="grid-2">
+      <div class="card">
+        <h3 data-en="Endurance run breakdown" data-zh="实测关键统计">Endurance run breakdown</h3>
+        <table>
+          <tbody>
+            <tr><td data-en="Cycles / hard kills" data-zh="完成轮数 / 强杀次数">Cycles / hard kills</td><td class="num"><strong>100 / 100</strong></td></tr>
+            <tr><td data-en="Elapsed time" data-zh="总耗时">Elapsed time</td><td class="num">60,381 ms</td></tr>
+            <tr><td data-en="WAL records replayed" data-zh="累计重放恢复日志">WAL records replayed</td><td class="num">20,688</td></tr>
+            <tr><td data-en="In-flight writes verified" data-zh="在途落盘核验笔数">In-flight writes verified</td><td class="num">579</td></tr>
+            <tr><td data-en="Lost / corrupt / rollback" data-zh="丢失 / 损坏 / 回滚">Lost / corrupt / rollback</td><td class="num"><strong style="color:var(--accent-2)">0</strong></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h3 data-en="Kill-to-verify cycle timing" data-zh="单轮强杀与恢复耗时">Kill-to-verify cycle timing</h3>
+        <div class="bar-row"><div class="bar-head"><span>Kill delay range</span><span>132 – 449 ms</span></div><div class="bar-track"><div class="bar-fill" style="width:57%"></div></div></div>
+        <div class="bar-row"><div class="bar-head"><span>Average cycle</span><span>580 ms</span></div><div class="bar-track"><div class="bar-fill" style="width:73.6%"></div></div></div>
+        <div class="bar-row"><div class="bar-head"><span>P95 cycle</span><span>735 ms</span></div><div class="bar-track"><div class="bar-fill warn" style="width:93.3%"></div></div></div>
+        <div class="bar-row"><div class="bar-head"><span>Max cycle</span><span>788 ms</span></div><div class="bar-track"><div class="bar-fill warn" style="width:100%"></div></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-start">
+    <h2 data-en="Run in seconds" data-zh="几秒钟跑起来">Run in seconds</h2>
+    <p class="lead" data-en="Requires Node.js 24+. No npm install, no build step." data-zh="只需 Node.js 24+，不用装依赖、不用编译。">Requires Node.js 24+. No npm install, no build step.</p>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="copy-row"><strong data-en="One-click encrypted + authenticated launcher" data-zh="一键启动（带加密传输 + 登录口令）">One-click encrypted + authenticated launcher</strong><button class="copy-btn" data-copy="node aegis-start.mjs --tls --auth --open">Copy</button></div>
+      <pre>node aegis-start.mjs --tls --auth --open</pre>
+    </div>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="copy-row"><strong data-en="Run full test suite" data-zh="运行全部自动检查">Run full test suite</strong><button class="copy-btn" data-copy="npm test">Copy</button></div>
+      <pre>npm test</pre>
+    </div>
+    <div class="card">
+      <div class="copy-row"><strong data-en="Run 60-second OS hard-kill endurance test" data-zh="运行 60 秒强杀断电耐力实测">Run 60-second OS hard-kill endurance test</strong><button class="copy-btn" data-copy="node benchmarks/crash-endurance.mjs --duration-sec 60 --ops-per-cycle 500 --concurrency 12">Copy</button></div>
+      <pre>node benchmarks/crash-endurance.mjs --duration-sec 60 --ops-per-cycle 500 --concurrency 12</pre>
+    </div>
+  </section>
+
+  <footer>AegisDB · Self-contained HTML/CSS/JS (zero external assets) · Open directly in any modern browser.</footer>
+</div>
+<script>
+  let lang = 'en';
+  const applyLang = () => {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.querySelectorAll('[data-en]').forEach((el) => {
+      el.textContent = el.getAttribute(`data-${lang}`);
+    });
+  };
+  document.getElementById('langBtn').addEventListener('click', () => {
+    lang = lang === 'en' ? 'zh' : 'en';
+    applyLang();
+  });
+  document.querySelectorAll('.tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
+      document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+    });
+  });
+  document.querySelectorAll('.copy-btn').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(btn.dataset.copy);
+        const prev = btn.textContent;
+        btn.textContent = lang === 'zh' ? '已复制' : 'Copied!';
+        setTimeout(() => { btn.textContent = prev; }, 1200);
+      } catch {
+        btn.textContent = btn.dataset.copy;
+      }
+    });
+  });
+</script>
+</body>
+</html>

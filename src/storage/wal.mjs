@@ -10,6 +10,7 @@ import {
 } from 'node:fs';
 
 import { crc32c, crc32cByte, maskCrc } from './crc32.mjs';
+import { assertOptions } from '../common/utils.mjs';
 
 export const BLOCK_SIZE = 32768;
 export const HEADER_SIZE = 7;
@@ -83,17 +84,6 @@ function assertBytes(value) {
 function assertSequence(value, name = 'seq') {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new RangeError(`${name} must be a non-negative safe integer`);
-  }
-}
-
-/**
- * @param {unknown} options
- * @param {string} name
- * @returns {asserts value is object}
- */
-function assertOptions(options, name) {
-  if (options === null || typeof options !== 'object' || Array.isArray(options)) {
-    throw new TypeError(`${name} must be an object`);
   }
 }
 

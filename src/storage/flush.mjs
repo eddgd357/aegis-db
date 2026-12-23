@@ -1,4 +1,3 @@
-import { Buffer } from 'node:buffer';
 import { promises as fs } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -10,13 +9,7 @@ import {
   SSTableBuilder,
   internalKeyUserKey,
 } from './sstable.mjs';
-
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
+import { assertOptions } from '../common/utils.mjs';
 
 /** @param {string | null} path @returns {number | null} */
 function walFileNumber(path) {

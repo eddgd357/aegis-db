@@ -4,16 +4,10 @@ import { promises as fs } from 'node:fs';
 import { basename, join } from 'node:path';
 
 import { WALReader, WALWriter } from './wal.mjs';
+import { assertOptions, syncDirectory, toBytes } from '../common/utils.mjs';
 
 const CURRENT_FILE = 'CURRENT';
 const MANIFEST_PATTERN = /^MANIFEST-(\d{6,})$/;
-
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
 
 /** @param {unknown} value @param {string} name @returns {asserts value is number} */
 function assertNonNegativeInteger(value, name) {
@@ -25,17 +19,6 @@ function assertNonNegativeInteger(value, name) {
 /** @param {unknown} value @param {string} name @returns {asserts value is number} */
 function assertLevel(value, name = 'level') {
   assertNonNegativeInteger(value, name);
-}
-
-/** @param {unknown} value @param {string} name @returns {Buffer} */
-function toBytes(value, name) {
-  if (typeof value === 'string') {
-    return Buffer.from(value);
-  }
-  if (value instanceof Uint8Array) {
-    return Buffer.from(value);
-  }
-  throw new TypeError(`${name} must be a string, Buffer, or Uint8Array`);
 }
 
 /** @param {unknown} value @returns {string | null} */
@@ -83,21 +66,6 @@ function validateCompactPointer(value, name) {
 export function manifestFileName(fileNumber) {
   assertNonNegativeInteger(fileNumber, 'manifest fileNumber');
   return `MANIFEST-${String(fileNumber).padStart(6, '0')}`;
-}
-
-/** @param {string} directory */
-async function syncDirectory(directory) {
-  let handle;
-  try {
-    handle = await fs.open(directory, 'r');
-    await handle.sync();
-  } catch (error) {
-    if (!['EPERM', 'EINVAL', 'EISDIR', 'ENOTSUP'].includes(error?.code)) {
-      throw error;
-    }
-  } finally {
-    await handle?.close();
-  }
 }
 
 /**

@@ -6,6 +6,7 @@ import { deflateSync, inflateSync } from 'node:zlib';
 
 import { BloomFilter } from './bloom.mjs';
 import { crc32c, crc32cByte, maskCrc } from './crc32.mjs';
+import { assertOptions, syncDirectory } from '../common/utils.mjs';
 
 export const SSTABLE_MAGIC = 0xAE615DB1557AB1E0n;
 export const FOOTER_SIZE = 48;
@@ -36,13 +37,6 @@ const textEncoder = new TextEncoder();
  *   compression: 'none' | 'deflate', version: number, fileSize?: number,
  *   filePath?: string }} SSTableMetadata
  */
-
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
 
 /** @param {unknown} value @param {string} name @returns {asserts value is string} */
 function assertPath(value, name = 'SSTable path') {
@@ -598,21 +592,6 @@ function encodeMetadata(metadata) {
     minKey: metadata.minKey === null ? null : metadata.minKey.toString('base64'),
     maxKey: metadata.maxKey === null ? null : metadata.maxKey.toString('base64'),
   }));
-}
-
-/** @param {string} directory */
-async function syncDirectory(directory) {
-  let handle;
-  try {
-    handle = await fs.open(directory, 'r');
-    await handle.sync();
-  } catch (error) {
-    if (!['EPERM', 'EINVAL', 'EISDIR', 'ENOTSUP'].includes(error?.code)) {
-      throw error;
-    }
-  } finally {
-    await handle?.close();
-  }
 }
 
 export class BlockCache {

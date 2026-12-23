@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 import { EnvelopeCrypto } from '../security/envelope-crypto.mjs';
 import { crc32c } from '../storage/crc32.mjs';
+import { syncDirectory } from '../common/utils.mjs';
 
 export const BACKUP_FORMAT = 'aegis-db-backup';
 export const BACKUP_VERSION = 1;
@@ -102,19 +103,6 @@ function crcHex(bytes) {
 /** @param {Uint8Array} bytes */
 function checksums(bytes) {
   return { sha256: sha256(bytes), crc32c: crcHex(bytes) };
-}
-
-/** @param {string} directory */
-async function syncDirectory(directory) {
-  let handle;
-  try {
-    handle = await fs.open(directory, 'r');
-    await handle.sync();
-  } catch (error) {
-    if (!['EPERM', 'EINVAL', 'EISDIR', 'ENOTSUP'].includes(error?.code)) throw error;
-  } finally {
-    await handle?.close();
-  }
 }
 
 /** @param {string} path @param {Uint8Array | string} data */

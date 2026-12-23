@@ -10,6 +10,7 @@ import {
   decodeColumn,
   encodeColumn,
 } from './encodings.mjs';
+import { assertOptions, syncDirectory } from '../common/utils.mjs';
 
 const FILE_MAGIC = Object.freeze([0x41, 0x47, 0x43, 0x46]);
 const PAGE_MAGIC = Object.freeze([0x41, 0x47, 0x43, 0x50]);
@@ -70,13 +71,6 @@ export class ColumnChecksumError extends ColumnFileFormatError {
 
 export const ColumnarChecksumError = ColumnChecksumError;
 export const ColumnarFormatError = ColumnFileFormatError;
-
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
 
 /** @param {unknown} value @param {string} name @returns {asserts value is string} */
 function assertPath(value, name = 'column file path') {
@@ -466,19 +460,6 @@ function inspectRowGroup(rowGroup, predicate, blooms) {
     }
   }
   return { matches: true, reason: null };
-}
-
-/** @param {string} path */
-async function syncDirectory(path) {
-  let handle;
-  try {
-    handle = await fs.open(path, 'r');
-    await handle.sync();
-  } catch (error) {
-    if (!['EPERM', 'EINVAL', 'EISDIR', 'ENOTSUP'].includes(error?.code)) throw error;
-  } finally {
-    await handle?.close();
-  }
 }
 
 /** @param {{ read: Function }} file @param {number} offset @param {number} length @returns {Promise<Buffer>} */

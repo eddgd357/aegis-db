@@ -10,6 +10,7 @@ import {
   decodePage,
   encodePage,
 } from './page-file.mjs';
+import { assertOptions, toBytes } from '../common/utils.mjs';
 
 const NODE_HEADER_SIZE = 16;
 const SLOT_SIZE = 4;
@@ -60,24 +61,6 @@ export function compareKeys(left, right) {
 }
 
 export const compareBinaryKeys = compareKeys;
-
-/** @param {unknown} value @param {string} name @returns {Buffer} */
-function toBytes(value, name) {
-  if (typeof value === 'string') {
-    return Buffer.from(value);
-  }
-  if (value instanceof Uint8Array) {
-    return Buffer.from(value);
-  }
-  throw new TypeError(`${name} must be a string, Buffer, or Uint8Array`);
-}
-
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
 
 /** @param {number} type @param {LeafEntry | InternalEntry} entry */
 function recordSize(type, entry) {

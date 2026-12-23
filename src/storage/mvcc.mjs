@@ -1,33 +1,16 @@
 import { Buffer } from 'node:buffer';
+import { assertOptions, toBytes } from '../common/utils.mjs';
 
 export const SNAPSHOT_ISOLATION = 'SNAPSHOT_ISOLATION';
 export const SERIALIZABLE = 'SERIALIZABLE';
 export const OCC = 'OCC';
 export const PESSIMISTIC = 'PESSIMISTIC';
 
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
-
 /** @param {unknown} value @param {string} name @returns {asserts value is number} */
 function assertSequence(value, name) {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new RangeError(`${name} must be a non-negative safe integer`);
   }
-}
-
-/** @param {unknown} value @param {string} name @returns {Buffer} */
-function toBytes(value, name) {
-  if (typeof value === 'string') {
-    return Buffer.from(value);
-  }
-  if (value instanceof Uint8Array) {
-    return Buffer.from(value);
-  }
-  throw new TypeError(`${name} must be a string, Buffer, or Uint8Array`);
 }
 
 /** @param {Buffer} key @returns {string} */

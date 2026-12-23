@@ -16,6 +16,7 @@ import {
   internalKeyUserKey,
   readInternalKeyTag,
 } from './sstable.mjs';
+import { assertOptions } from '../common/utils.mjs';
 
 const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER;
 const DEFAULT_L1_MAX_BYTES = 64 * 1024 * 1024;
@@ -29,13 +30,6 @@ export const DEFAULT_COMPACTION_OPTIONS = Object.freeze({
   targetFileSizeBase: DEFAULT_TARGET_FILE_SIZE,
   maxCompactionBytes: 25 * DEFAULT_L1_MAX_BYTES,
 });
-
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
-  }
-}
 
 /** @param {unknown} value @param {string} name @returns {asserts value is number} */
 function assertNonNegativeInteger(value, name) {

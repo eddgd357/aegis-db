@@ -11,6 +11,7 @@ import {
   internalKeyUserKey,
   readInternalKeyTag,
 } from './sstable.mjs';
+import { assertOptions, toBytes } from '../common/utils.mjs';
 
 const DEFAULT_WRITE_BUFFER_SIZE = 4 * 1024 * 1024;
 
@@ -34,24 +35,6 @@ const DEFAULT_WRITE_BUFFER_SIZE = 4 * 1024 * 1024;
 function assertSequence(value, name) {
   if (!Number.isSafeInteger(value) || value < 0) {
     throw new RangeError(`${name} must be a non-negative safe integer`);
-  }
-}
-
-/** @param {unknown} value @param {string} name @returns {Buffer} */
-function toBytes(value, name) {
-  if (typeof value === 'string') {
-    return Buffer.from(value);
-  }
-  if (value instanceof Uint8Array) {
-    return Buffer.from(value);
-  }
-  throw new TypeError(`${name} must be a string, Buffer, or Uint8Array`);
-}
-
-/** @param {unknown} value @param {string} name */
-function assertOptions(value, name) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
-    throw new TypeError(`${name} must be an object`);
   }
 }
 
