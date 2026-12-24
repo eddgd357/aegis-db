@@ -24,6 +24,7 @@ const HANDLE_SIZE = 12;
 const INTERNAL_KEY_SUFFIX_SIZE = 8;
 const MAX_UINT32 = 0xffffffff;
 const MAX_INFLATED_BLOCK_BYTES = 64 * 1024 * 1024;
+const MAX_STORED_BLOCK_BYTES = MAX_INFLATED_BLOCK_BYTES + BLOCK_TRAILER_SIZE;
 const textEncoder = new TextEncoder();
 
 /**
@@ -468,6 +469,7 @@ export class SSTableFormatError extends Error {
 function validateHandle(handle, fileSize, blockType) {
   if (!Number.isSafeInteger(handle.offset) || handle.offset < 0
     || !Number.isInteger(handle.size) || handle.size < BLOCK_TRAILER_SIZE
+    || handle.size > MAX_STORED_BLOCK_BYTES
     || handle.offset > fileSize - FOOTER_SIZE
     || handle.size > fileSize - FOOTER_SIZE - handle.offset) {
     throw new SSTableFormatError(`Invalid ${blockType} block handle`);

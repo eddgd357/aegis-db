@@ -367,11 +367,12 @@ export class ManifestLog {
         this._writer = new WALWriter(this.manifestPath, { syncOnWrite: this._syncOnWrite });
         await this._writer.open();
       }
+      const writer = this._writer;
       try {
-        await this._writer.append(payload);
+        await writer.append(payload);
       } catch (error) {
-        await this._writer.close().catch(() => undefined);
-        this._writer = null;
+        await writer.close().catch(() => undefined);
+        if (writer.closed && this._writer === writer) this._writer = null;
         await new WALReader(this.manifestPath).truncateToValid().catch(() => undefined);
         throw error;
       }
@@ -438,8 +439,8 @@ export class ManifestLog {
   async _closeWriter() {
     if (this._writer !== null) {
       const writer = this._writer;
-      this._writer = null;
       await writer.close();
+      if (this._writer === writer) this._writer = null;
     }
   }
 

@@ -6,10 +6,10 @@ const BYTE_SCRATCH = new Uint8Array(1);
 
 /**
  * @param {number} polynomial Reflected CRC polynomial.
- * @returns {Uint32Array}
+ * @returns {Uint32Array[]}
  */
-function createTable(polynomial) {
-  const table = new Uint32Array(256);
+function createTables(polynomial) {
+  const tables = Array.from({ length: 4 }, () => new Uint32Array(256));
   for (let index = 0; index < 256; index += 1) {
     let crc = index;
     for (let bit = 0; bit < 8; bit += 1) {
@@ -17,13 +17,19 @@ function createTable(polynomial) {
         ? (crc >>> 1) ^ polynomial
         : crc >>> 1;
     }
-    table[index] = crc >>> 0;
+    tables[0][index] = crc >>> 0;
   }
-  return table;
+  for (let slice = 1; slice < tables.length; slice += 1) {
+    for (let index = 0; index < 256; index += 1) {
+      const previous = tables[slice - 1][index];
+      tables[slice][index] = (tables[0][previous & 0xff] ^ (previous >>> 8)) >>> 0;
+    }
+  }
+  return tables;
 }
 
-const IEEE_TABLE = createTable(IEEE_POLYNOMIAL);
-const CASTAGNOLI_TABLE = createTable(CASTAGNOLI_POLYNOMIAL);
+const IEEE_TABLES = createTables(IEEE_POLYNOMIAL);
+const CASTAGNOLI_TABLES = createTables(CASTAGNOLI_POLYNOMIAL);
 
 /**
  * @param {Uint8Array | string} input
@@ -53,13 +59,21 @@ function validateCrc(seed) {
 /**
  * @param {Uint8Array | string} input
  * @param {number} seed
- * @param {Uint32Array} table
+ * @param {Uint32Array[]} tables
  * @returns {number}
  */
-function calculate(input, seed, table) {
+function calculate(input, seed, tables) {
   const bytes = toBytes(input);
   let crc = (validateCrc(seed) ^ 0xffffffff) >>> 0;
-  for (let index = 0; index < bytes.length; index += 1) {
+  let index = 0;
+  const table = tables[0];
+  for (; index + 4 <= bytes.length; index += 4) {
+    crc = (crc ^ bytes[index] ^ (bytes[index + 1] << 8)
+      ^ (bytes[index + 2] << 16) ^ (bytes[index + 3] << 24)) >>> 0;
+    crc = (tables[3][crc & 0xff] ^ tables[2][(crc >>> 8) & 0xff]
+      ^ tables[1][(crc >>> 16) & 0xff] ^ table[crc >>> 24]) >>> 0;
+  }
+  for (; index < bytes.length; index += 1) {
     crc = (table[(crc ^ bytes[index]) & 0xff] ^ (crc >>> 8)) >>> 0;
   }
   return (crc ^ 0xffffffff) >>> 0;
@@ -73,7 +87,7 @@ function calculate(input, seed, table) {
  * @returns {number} Unsigned 32-bit checksum.
  */
 export function crc32(buf, seed = 0) {
-  return calculate(buf, seed, IEEE_TABLE);
+  return calculate(buf, seed, IEEE_TABLES);
 }
 
 /**
@@ -85,7 +99,7 @@ export function crc32(buf, seed = 0) {
  * @returns {number} Unsigned 32-bit checksum.
  */
 export function crc32c(buf, seed = 0) {
-  return calculate(buf, seed, CASTAGNOLI_TABLE);
+  return calculate(buf, seed, CASTAGNOLI_TABLES);
 }
 
 /**
@@ -100,7 +114,7 @@ export function crc32cByte(byte, seed = 0) {
     throw new RangeError('CRC byte must be an unsigned 8-bit integer');
   }
   BYTE_SCRATCH[0] = byte;
-  return calculate(BYTE_SCRATCH, seed, CASTAGNOLI_TABLE);
+  return calculate(BYTE_SCRATCH, seed, CASTAGNOLI_TABLES);
 }
 
 class Crc32cHasher {

@@ -152,24 +152,24 @@ export class SqlLexer {
     for (let count = 0; count < distance; count += 1) {
       const point = this.source.codePointAt(index);
       if (point === undefined) return '';
-      index += String.fromCodePoint(point).length;
+      index += point > 0xffff ? 2 : 1;
     }
     const point = this.source.codePointAt(index);
     return point === undefined ? '' : String.fromCodePoint(point);
   }
 
   advance() {
-    const character = this.peek();
-    if (character === '') return;
-    if (character === '\r') {
+    const point = this.source.codePointAt(this.offset);
+    if (point === undefined) return;
+    if (point === 13) {
       this.offset += 1;
       if (this.source[this.offset] === '\n') this.offset += 1;
       this.line += 1;
       this.col = 1;
       return;
     }
-    this.offset += character.length;
-    if (character === '\n') {
+    this.offset += point > 0xffff ? 2 : 1;
+    if (point === 10) {
       this.line += 1;
       this.col = 1;
     } else {
@@ -707,10 +707,10 @@ export class SqlParser {
           this.fail(`SQL exceeds maximum set operation count of ${MAX_NESTING_DEPTH}`);
         }
       }
-      query.setOperations.push(...setOperations);
+      for (const operation of setOperations) query.setOperations.push(operation);
       if (this.matchKeyword('ORDER')) {
         this.expectKeyword('BY');
-        query.orderBy.push(...this.parseOrderTerms());
+        for (const term of this.parseOrderTerms()) query.orderBy.push(term);
       }
       if (this.matchKeyword('LIMIT')) {
         query.limit = this.parseExpression();
@@ -1058,7 +1058,7 @@ export class SqlParser {
     const orderBy = [];
     if (this.matchKeyword('ORDER')) {
       this.expectKeyword('BY');
-      orderBy.push(...this.parseOrderTerms());
+      for (const term of this.parseOrderTerms()) orderBy.push(term);
     }
     let frame = null;
     if (FRAME_UNITS.has(this.current().value)) {

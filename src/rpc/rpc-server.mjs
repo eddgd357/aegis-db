@@ -165,9 +165,10 @@ export function encodeBatchRequest(operations) {
     );
     return request;
   });
-  const header = Buffer.allocUnsafe(4);
-  header.writeUInt32BE(encoded.length);
-  return Buffer.concat([header, ...encoded]);
+  const parts = [Buffer.allocUnsafe(4)];
+  parts[0].writeUInt32BE(encoded.length, 0);
+  for (const request of encoded) parts.push(request);
+  return Buffer.concat(parts);
 }
 
 /** @param {Uint8Array | string | { startKey?: Uint8Array | string,

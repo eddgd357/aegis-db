@@ -2,13 +2,15 @@ import { Buffer } from 'node:buffer';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import http from 'node:http';
 import https from 'node:https';
+import { isAbsolute } from 'node:path';
 import { performance } from 'node:perf_hooks';
 
 import { QueryExecutionError, QueryExecutor } from '../query/executor.mjs';
 import { PromQLExecutionError, PromQLExecutor } from '../query/promql-executor.mjs';
 import { renderDashboardHtml } from './dashboard.mjs';
 import { PromQLSyntaxError, parseDuration } from '../query/promql-parser.mjs';
-import { SqlSyntaxError } from '../query/sql-parser.mjs';
+import { parse, SqlSyntaxError } from '../query/sql-parser.mjs';
+import { tableName } from '../query/executor/shared.mjs';
 import { loadTlsOptions } from '../security/tls.mjs';
 import { Governance, GovernanceError, RateLimitError } from './governance.mjs';
 
@@ -25,6 +27,7 @@ const ROUTES = Object.freeze({
   '/': ['GET'],
   '/healthz': ['GET'],
   '/readyz': ['GET'],
+  '/openapi.json': ['GET'],
   '/metrics': ['GET'],
   '/api/v1/stats': ['GET'],
   '/api/v1/events': ['GET'],
@@ -37,6 +40,487 @@ const ROUTES = Object.freeze({
   '/api/v1/admin/compact': ['POST'],
   '/api/v1/admin/explain': ['POST'],
   '/api/v1/raft/status': ['GET'],
+});
+
+/** @param {string} name */
+function schemaRef(name) {
+  return { $ref: `#/components/schemas/${name}` };
+}
+
+/** @param {string} description @param {object} schema */
+function jsonResponse(description, schema) {
+  return { description, content: { 'application/json': { schema } } };
+}
+
+/** @param {...string} statuses */
+function errorResponses(...statuses) {
+  const names = {
+    400: 'BadRequest',
+    401: 'Unauthorized',
+    403: 'Forbidden',
+    404: 'NotFound',
+    405: 'MethodNotAllowed',
+    413: 'PayloadTooLarge',
+    429: 'TooManyRequests',
+    500: 'InternalError',
+    503: 'ServiceUnavailable',
+  };
+  return Object.fromEntries(statuses.map((status) => [status, {
+    $ref: `#/components/responses/${names[status]}`,
+  }]));
+}
+
+/**
+ * @param {string} operationId
+ * @param {string} summary
+ * @param {Record<string, object>} success
+ * @param {string[]} errors
+ * @param {object} [fields]
+ */
+function openAPIOperation(operationId, summary, success, errors, fields = {}) {
+  return {
+    operationId,
+    summary,
+    ...fields,
+    responses: { ...success, ...errorResponses(...errors) },
+  };
+}
+
+const TIMESTAMP_SCHEMA = {
+  description: 'Unix timestamp in milliseconds; numeric strings and null are accepted as input.',
+  oneOf: [
+    { type: 'integer', minimum: -Number.MAX_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER },
+    { type: 'string', pattern: '^-?\\d+$' },
+    { type: 'null' },
+  ],
+};
+const STEP_SCHEMA = {
+  description: 'Positive step in milliseconds or a PromQL duration such as 30s.',
+  oneOf: [
+    { type: 'number', exclusiveMinimum: 0 },
+    { type: 'string', minLength: 1 },
+    { type: 'null' },
+  ],
+};
+const SAMPLE_SCHEMA = {
+  type: 'object',
+  required: ['metric', 'value'],
+  properties: {
+    metric: { type: 'string', minLength: 1 },
+    labels: { type: 'object', additionalProperties: { type: 'string' } },
+    timestamp: TIMESTAMP_SCHEMA,
+    ts: TIMESTAMP_SCHEMA,
+    value: { type: 'number' },
+  },
+};
+const ERROR_JSON_CONTENT = {
+  'application/json': { schema: schemaRef('Error') },
+};
+
+const OPENAPI_DOCUMENT = Object.freeze({
+  openapi: '3.1.0',
+  info: {
+    title: 'AegisDB HTTP API',
+    version: '0.1.0',
+    description: 'HTTP/1.1 access to AegisDB storage, time-series, query, Raft, and observability features. Bearer authentication is applied when authToken or RBAC is configured. Health and readiness probes are always public; the dashboard and this document follow the same authentication policy as the API. Every route, including unauthenticated preflight, returns CORS headers.',
+  },
+  jsonSchemaDialect: 'https://json-schema.org/draft/2020-12/schema',
+  servers: [{ url: '/', description: 'The server that returned this document' }],
+  security: [{ bearerAuth: [] }],
+  'x-cors': {
+    defaultAllowedOrigin: '*',
+    allowedMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Authorization', 'Content-Type'],
+    maxAgeSeconds: 600,
+    preflightAuthentication: 'none',
+  },
+  paths: {
+    '/': {
+      get: openAPIOperation('getDashboard', 'Serve the monitoring dashboard or service description', {
+        200: {
+          description: 'Dashboard HTML by default, or a JSON service description when dashboard rendering is disabled.',
+          content: {
+            'text/html': { schema: { type: 'string' } },
+            'application/json': { schema: schemaRef('ServiceDescription') },
+          },
+        },
+      }, ['400', '401', '405', '429', '500']),
+    },
+    '/healthz': {
+      get: openAPIOperation('getHealth', 'Return process health', {
+        200: jsonResponse('The HTTP process is healthy.', schemaRef('Health')),
+      }, ['400', '405', '429', '500'], { security: [] }),
+    },
+    '/readyz': {
+      get: openAPIOperation('getReadiness', 'Return storage and server readiness', {
+        200: jsonResponse('The server and attached components are ready.', schemaRef('Readiness')),
+      }, ['400', '405', '429', '500', '503'], { security: [] }),
+    },
+    '/openapi.json': {
+      get: openAPIOperation('getOpenAPI', 'Return this OpenAPI 3.1 document', {
+        200: jsonResponse('The complete HTTP API description.', schemaRef('OpenAPIDocument')),
+      }, ['400', '401', '405', '429', '500']),
+    },
+    '/metrics': {
+      get: openAPIOperation('getMetrics', 'Return Prometheus metrics', {
+        200: {
+          description: 'Prometheus text exposition format 0.0.4.',
+          content: { 'text/plain': { schema: { type: 'string' } } },
+        },
+      }, ['400', '401', '405', '429', '500']),
+    },
+    '/api/v1/stats': {
+      get: openAPIOperation('getStats', 'Return unified component and process statistics', {
+        200: jsonResponse('A live statistics snapshot; host paths are redacted for non-administrators.', schemaRef('Stats')),
+      }, ['400', '401', '403', '405', '429', '500']),
+    },
+    '/api/v1/events': {
+      get: openAPIOperation('getStatsEvents', 'Stream statistics as Server-Sent Events', {
+        200: {
+          description: 'An SSE stream containing an immediate metrics event followed by periodic events.',
+          content: { 'text/event-stream': { schema: { type: 'string' } } },
+        },
+      }, ['400', '401', '403', '405', '429', '500']),
+    },
+    '/api/v1/raft/status': {
+      get: openAPIOperation('getRaftStatus', 'Return attached Raft cluster status', {
+        200: jsonResponse('The attached cluster or simulator snapshot.', schemaRef('RaftStatus')),
+      }, ['400', '401', '405', '429', '500', '503']),
+    },
+    '/api/v1/kv': {
+      get: openAPIOperation('scanKV', 'Scan key-value entries by prefix', {
+        200: jsonResponse('Matching entries in storage byte order.', schemaRef('KVScanResult')),
+      }, ['400', '401', '403', '405', '429', '500', '503'], {
+        parameters: [
+          {
+            name: 'prefix',
+            in: 'query',
+            required: false,
+            description: 'UTF-8 key prefix; an empty prefix scans all user keys.',
+            schema: { type: 'string', default: '' },
+          },
+          {
+            name: 'limit',
+            in: 'query',
+            required: false,
+            description: 'Maximum number of entries to return.',
+            schema: { type: 'integer', minimum: 0, maximum: 10_000, default: 100 },
+          },
+        ],
+      }),
+    },
+    '/api/v1/kv/{key}': {
+      parameters: [{
+        name: 'key',
+        in: 'path',
+        required: true,
+        description: 'Percent-encoded UTF-8 storage key.',
+        schema: { type: 'string', minLength: 1 },
+      }],
+      get: openAPIOperation('getKV', 'Read one key-value entry', {
+        200: jsonResponse('The value as UTF-8 and padded base64.', schemaRef('KVValue')),
+      }, ['400', '401', '403', '404', '405', '429', '500', '503']),
+      put: openAPIOperation('putKV', 'Write one raw or JSON-encoded value', {
+        200: jsonResponse('The committed write and its sequence number.', schemaRef('KVWriteResult')),
+      }, ['400', '401', '403', '405', '413', '429', '500', '503'], {
+        requestBody: {
+          required: false,
+          description: 'A raw byte/string body, or a JSON value envelope. An empty raw body stores an empty value.',
+          content: {
+            'application/json': { schema: schemaRef('KVWrite') },
+            'text/plain': { schema: { type: 'string' } },
+            'application/octet-stream': { schema: { type: 'string', format: 'binary' } },
+          },
+        },
+      }),
+      delete: openAPIOperation('deleteKV', 'Delete one key', {
+        200: jsonResponse('Whether the key existed before deletion.', schemaRef('KVDeleteResult')),
+      }, ['400', '401', '403', '405', '429', '500', '503']),
+    },
+    '/api/v1/sql': {
+      post: openAPIOperation('executeSQL', 'Parse and execute a SQL statement', {
+        200: jsonResponse('The QueryExecutor result for the statement.', schemaRef('SQLResult')),
+      }, ['400', '401', '403', '405', '413', '429', '500', '503'], {
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: schemaRef('SQLRequest') } },
+        },
+      }),
+    },
+    '/api/v1/admin/explain': {
+      post: openAPIOperation('explainSQL', 'Explain a SQL statement without executing its underlying operation', {
+        200: jsonResponse('The logical and physical query plan.', schemaRef('SQLResult')),
+      }, ['400', '401', '403', '405', '413', '429', '500', '503'], {
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: schemaRef('SQLRequest') } },
+        },
+      }),
+    },
+    '/api/v1/promql/query': {
+      post: openAPIOperation('executePromQLInstant', 'Execute an instant PromQL query', {
+        200: jsonResponse('A Prometheus-compatible instant-query envelope.', schemaRef('PromQLResult')),
+      }, ['400', '401', '403', '405', '413', '429', '500', '503'], {
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: schemaRef('PromQLInstantRequest') } },
+        },
+      }),
+    },
+    '/api/v1/promql/query_range': {
+      post: openAPIOperation('executePromQLRange', 'Execute a range PromQL query', {
+        200: jsonResponse('A Prometheus-compatible range-query envelope.', schemaRef('PromQLResult')),
+      }, ['400', '401', '403', '405', '413', '429', '500', '503'], {
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: schemaRef('PromQLRangeRequest') } },
+        },
+      }),
+    },
+    '/api/v1/tsdb/ingest': {
+      post: openAPIOperation('ingestTSDB', 'Ingest one sample or a batch of samples', {
+        201: jsonResponse('The number of samples accepted by the TSDB.', schemaRef('IngestResult')),
+      }, ['400', '401', '403', '405', '413', '429', '500', '503'], {
+        requestBody: {
+          required: true,
+          content: { 'application/json': { schema: schemaRef('TSDBIngestRequest') } },
+        },
+      }),
+    },
+    '/api/v1/admin/flush': {
+      post: openAPIOperation('flushStorage', 'Flush attached LSM and TSDB storage', {
+        200: jsonResponse('Maintenance results from each attached engine.', schemaRef('AdminResult')),
+      }, ['400', '401', '403', '405', '413', '429', '500', '503']),
+    },
+    '/api/v1/admin/compact': {
+      post: openAPIOperation('compactStorage', 'Compact attached LSM and TSDB storage', {
+        200: jsonResponse('Maintenance results from each attached engine.', schemaRef('AdminResult')),
+      }, ['400', '401', '403', '405', '413', '429', '500', '503']),
+    },
+  },
+  components: {
+    securitySchemes: {
+      bearerAuth: {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'AegisDB token or RBAC session',
+        description: 'Send Authorization: Bearer <token>. Health and readiness are public; all other routes require authentication when it is configured.',
+      },
+    },
+    schemas: {
+      Error: {
+        type: 'object',
+        required: ['error', 'code'],
+        properties: {
+          error: { type: 'string', description: 'Human-readable error message.' },
+          code: { type: 'string', description: 'Stable machine-readable error code.' },
+          line: { type: 'integer', minimum: 1 },
+          col: { type: 'integer', minimum: 1 },
+          permission: { type: 'string' },
+          key: { type: 'string' },
+          retryAfterMs: { type: ['integer', 'null'], minimum: 0 },
+          retryAfterSeconds: { type: ['number', 'null'], minimum: 0 },
+        },
+      },
+      Health: {
+        type: 'object',
+        required: ['status', 'healthy'],
+        properties: {
+          status: { type: 'string', const: 'ok' },
+          healthy: { type: 'boolean', const: true },
+        },
+      },
+      Readiness: {
+        type: 'object',
+        required: ['status', 'ready'],
+        properties: {
+          status: { type: 'string', enum: ['ready', 'unavailable'] },
+          ready: { type: 'boolean' },
+        },
+      },
+      OpenAPIDocument: {
+        type: 'object',
+        required: ['openapi', 'info', 'paths', 'components'],
+        properties: {
+          openapi: { type: 'string', const: '3.1.0' },
+          info: { type: 'object' },
+          paths: { type: 'object' },
+          components: { type: 'object' },
+        },
+      },
+      ServiceDescription: {
+        type: 'object',
+        required: ['service', 'status', 'endpoints'],
+        properties: {
+          service: { type: 'string', const: 'aegis-db' },
+          status: { type: 'string', const: 'ok' },
+          endpoints: { type: 'array', items: { type: 'string' } },
+        },
+      },
+      Stats: {
+        type: 'object',
+        description: 'Live HTTP, process, LSM, TSDB, Raft, and governance statistics.',
+      },
+      RaftStatus: {
+        type: 'object',
+        required: ['status', 'raft'],
+        properties: {
+          status: { type: 'string', const: 'ok' },
+          raft: { type: ['object', 'null'] },
+        },
+      },
+      KVEntry: {
+        type: 'object',
+        required: ['key', 'value', 'valueBase64'],
+        properties: {
+          key: { type: 'string' },
+          value: { type: 'string' },
+          valueBase64: { type: 'string', contentEncoding: 'base64' },
+        },
+      },
+      KVValue: {
+        allOf: [schemaRef('KVEntry'), {
+          type: 'object',
+          required: ['encoding'],
+          properties: { encoding: { type: 'string', const: 'utf8' } },
+        }],
+      },
+      KVWrite: {
+        type: 'object',
+        description: 'Use value directly, or supply padded base64 through valueBase64 or encoding=base64.',
+        properties: {
+          value: {},
+          valueBase64: { type: 'string', contentEncoding: 'base64' },
+          encoding: { type: 'string', enum: ['base64', 'utf8'] },
+        },
+        anyOf: [{ required: ['value'] }, { required: ['valueBase64'] }],
+      },
+      KVWriteResult: {
+        type: 'object',
+        required: ['status', 'key', 'sequence', 'bytes'],
+        properties: {
+          status: { type: 'string', const: 'success' },
+          key: { type: 'string' },
+          sequence: { type: 'integer', minimum: 0 },
+          bytes: { type: 'integer', minimum: 0 },
+        },
+      },
+      KVDeleteResult: {
+        type: 'object',
+        required: ['status', 'key', 'deleted'],
+        properties: {
+          status: { type: 'string', const: 'success' },
+          key: { type: 'string' },
+          deleted: { type: 'boolean' },
+        },
+      },
+      KVScanResult: {
+        type: 'object',
+        required: ['entries', 'items', 'count', 'prefix', 'limit'],
+        properties: {
+          entries: { type: 'array', items: schemaRef('KVEntry') },
+          items: { type: 'array', items: schemaRef('KVEntry') },
+          count: { type: 'integer', minimum: 0 },
+          prefix: { type: 'string' },
+          limit: { type: 'integer', minimum: 0, maximum: 10_000 },
+        },
+      },
+      SQLRequest: {
+        type: 'object',
+        required: ['query'],
+        properties: {
+          query: { type: 'string', minLength: 1 },
+          params: { type: 'array', items: {} },
+        },
+      },
+      SQLResult: {
+        type: 'object',
+        description: 'Statement-dependent QueryExecutor output, such as rows, rowCount, affectedRows, command, or plan.',
+      },
+      PromQLInstantRequest: {
+        type: 'object',
+        required: ['query'],
+        properties: {
+          query: { type: 'string', minLength: 1 },
+          time: TIMESTAMP_SCHEMA,
+          timestamp: TIMESTAMP_SCHEMA,
+          ts: TIMESTAMP_SCHEMA,
+        },
+      },
+      PromQLRangeRequest: {
+        type: 'object',
+        required: ['query'],
+        properties: {
+          query: { type: 'string', minLength: 1 },
+          start: TIMESTAMP_SCHEMA,
+          startTs: TIMESTAMP_SCHEMA,
+          end: TIMESTAMP_SCHEMA,
+          endTs: TIMESTAMP_SCHEMA,
+          step: STEP_SCHEMA,
+          stepMs: STEP_SCHEMA,
+        },
+      },
+      PromQLResult: {
+        type: 'object',
+        required: ['status', 'data'],
+        properties: {
+          status: { type: 'string', const: 'success' },
+          data: { type: 'object' },
+        },
+      },
+      TSDBSample: SAMPLE_SCHEMA,
+      TSDBIngestRequest: {
+        oneOf: [
+          { type: 'array', items: schemaRef('TSDBSample') },
+          { type: 'object', required: ['samples'], properties: { samples: { type: 'array', items: schemaRef('TSDBSample') } } },
+          { type: 'object', required: ['records'], properties: { records: { type: 'array', items: schemaRef('TSDBSample') } } },
+          { type: 'object', required: ['batch'], properties: { batch: { type: 'array', items: schemaRef('TSDBSample') } } },
+          schemaRef('TSDBSample'),
+        ],
+      },
+      IngestResult: {
+        type: 'object',
+        required: ['status', 'ingested'],
+        properties: {
+          status: { type: 'string', const: 'success' },
+          ingested: { type: 'integer', minimum: 1 },
+          sample: {},
+        },
+      },
+      AdminResult: {
+        type: 'object',
+        required: ['status', 'lsm', 'tsdb'],
+        properties: {
+          status: { type: 'string', const: 'success' },
+          lsm: {},
+          tsdb: {},
+        },
+      },
+    },
+    responses: {
+      BadRequest: { description: 'Malformed URL, JSON, parameter, query, or request body.', content: ERROR_JSON_CONTENT },
+      Unauthorized: {
+        description: 'A Bearer token is missing or invalid.',
+        headers: { 'WWW-Authenticate': { required: true, schema: { type: 'string' } } },
+        content: ERROR_JSON_CONTENT,
+      },
+      Forbidden: { description: 'The authenticated principal lacks the required permission.', content: ERROR_JSON_CONTENT },
+      NotFound: { description: 'The requested key does not exist.', content: ERROR_JSON_CONTENT },
+      MethodNotAllowed: {
+        description: 'The path does not support this HTTP method.',
+        headers: { Allow: { required: true, schema: { type: 'string' } } },
+        content: ERROR_JSON_CONTENT,
+      },
+      PayloadTooLarge: { description: 'The body exceeds the configured maxBodyBytes.', content: ERROR_JSON_CONTENT },
+      TooManyRequests: {
+        description: 'Rate or quota governance rejected the request.',
+        headers: { 'Retry-After': { required: false, schema: { type: 'string' } } },
+        content: ERROR_JSON_CONTENT,
+      },
+      InternalError: { description: 'An internal component failed; the response does not expose a stack trace.', content: ERROR_JSON_CONTENT },
+      ServiceUnavailable: { description: 'A required component is unavailable or not configured, or governance is shedding load.', content: ERROR_JSON_CONTENT },
+    },
+  },
 });
 
 class HTTPError extends Error {
@@ -197,6 +681,91 @@ function storeReady(store) {
   return store === null || store === undefined || store.closed !== true;
 }
 
+/** @param {object} statement @returns {string[]} */
+function referencedTables(statement) {
+  const tables = new Set();
+  const visit = (node, ctes = new Set()) => {
+    if (Array.isArray(node)) {
+      for (const item of node) visit(item, ctes);
+      return;
+    }
+    if (node === null || typeof node !== 'object') return;
+    if (node.type === 'Select') {
+      const localCTEs = new Set(ctes);
+      for (const cte of node.with?.ctes ?? []) {
+        localCTEs.add(cte.name.name.toLocaleLowerCase('en-US'));
+      }
+      for (const cte of node.with?.ctes ?? []) visit(cte.query, localCTEs);
+      visit(node.from, localCTEs);
+      for (const join of node.joins) {
+        visit(join.table, localCTEs);
+        visit(join.condition, localCTEs);
+      }
+      for (const operation of node.setOperations) visit(operation.query, localCTEs);
+      for (const [key, value] of Object.entries(node)) {
+        if (!['with', 'from', 'joins', 'setOperations'].includes(key)) visit(value, localCTEs);
+      }
+      return;
+    }
+    if (node.type === 'TableRef') {
+      const name = tableName(node.name);
+      if (node.name.parts.length > 1 || !ctes.has(name.toLocaleLowerCase('en-US'))) tables.add(name);
+      return;
+    }
+    if (['CreateTable', 'DropTable', 'Insert', 'Update', 'Delete'].includes(node.type)) {
+      tables.add(tableName(node.table));
+      for (const [key, value] of Object.entries(node)) {
+        if (key !== 'table') visit(value, ctes);
+      }
+      return;
+    }
+    for (const value of Object.values(node)) visit(value, ctes);
+  };
+  visit(statement);
+  return [...tables];
+}
+
+/** @param {string} table @returns {string} */
+function sqlTableResource(table) {
+  const boundary = table.search(/[_.]/u);
+  if (boundary <= 0) return table;
+  return `${table.slice(0, boundary)}:${table.slice(boundary + 1)}`;
+}
+
+/** @param {object} statement @returns {{ permission: string, resources: string[] }} */
+function sqlAuthorization(statement) {
+  let operation = statement;
+  while (operation.type === 'Explain') operation = operation.statement;
+  return {
+    permission: operation.type === 'Select' ? 'sql:query' : 'sql:write',
+    resources: referencedTables(statement).map(sqlTableResource),
+  };
+}
+
+/** @param {string} value @returns {string} */
+function redactPaths(value) {
+  return value
+    .replace(/[A-Za-z]:[\\/][^\s"'<>]*/gu, '[redacted]')
+    .replace(/\\\\[^\s"'<>]*/gu, '[redacted]')
+    .replace(/(?<![:/])\/[^\s"'<>]*/gu, '[redacted]');
+}
+
+/** @param {any} value @param {WeakSet<object>} [seen] @returns {any} */
+function redactStats(value, seen = new WeakSet()) {
+  if (typeof value === 'string') return isAbsolute(value) ? '[redacted]' : redactPaths(value);
+  if (value === null || typeof value !== 'object' || value instanceof Uint8Array || value instanceof Date) {
+    return value;
+  }
+  if (seen.has(value)) return '[circular]';
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) return value.map((item) => redactStats(item, seen));
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactStats(item, seen)]));
+  } finally {
+    seen.delete(value);
+  }
+}
+
 /** @param {any} tsdb */
 function tsdbReady(tsdb) {
   if (tsdb === null || tsdb === undefined) return true;
@@ -261,6 +830,7 @@ export class HTTPServer {
       throw new TypeError('governance must expose admit() or check()');
     }
     this.corsOrigin = options.corsOrigin ?? '*';
+    http.validateHeaderValue('Access-Control-Allow-Origin', this.corsOrigin);
     this.tlsEnabled = options.tls !== undefined && options.tls !== null;
     this.protocol = this.tlsEnabled ? 'https' : 'http';
     const tlsOptions = this.tlsEnabled ? loadTlsOptions(options.tls) : null;
@@ -278,6 +848,7 @@ export class HTTPServer {
     this.server.timeout = this.socketTimeout;
     this.sockets = new Set();
     this.sseClients = new Set();
+    this._requests = new Set();
     this._requestCounts = new Map();
     this._latencyBuckets = Array(LATENCY_BUCKETS_SECONDS.length + 1).fill(0);
     this._requestCount = 0;
@@ -361,13 +932,18 @@ export class HTTPServer {
     response.setHeader('Access-Control-Max-Age', '600');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
-    this._handle(request, response, context).catch((error) => {
+    const operation = this._handle(request, response, context).catch((error) => {
       if (response.headersSent || response.destroyed) {
         response.destroy();
         return;
       }
       this._sendError(response, error);
     });
+    this._requests.add(operation);
+    operation.then(
+      () => this._requests.delete(operation),
+      () => this._requests.delete(operation),
+    );
   }
 
   /** @param {string} method @param {string} route @param {number} status @param {number} durationSeconds */
@@ -379,8 +955,14 @@ export class HTTPServer {
     this._requestCounts.set(key, (this._requestCounts.get(key) ?? 0) + 1);
     this._latencySumSeconds += durationSeconds;
     this._latencyMaxSeconds = Math.max(this._latencyMaxSeconds, durationSeconds);
-    const bucket = LATENCY_BUCKETS_SECONDS.findIndex((bound) => durationSeconds <= bound);
-    this._latencyBuckets[bucket === -1 ? LATENCY_BUCKETS_SECONDS.length : bucket] += 1;
+    let low = 0;
+    let high = LATENCY_BUCKETS_SECONDS.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (durationSeconds <= LATENCY_BUCKETS_SECONDS[middle]) high = middle;
+      else low = middle + 1;
+    }
+    this._latencyBuckets[low] += 1;
   }
 
   /** @param {http.IncomingMessage} request @param {http.ServerResponse} response @param {{ route: string }} context */
@@ -432,6 +1014,10 @@ export class HTTPServer {
       this._sendJSON(response, 200, { status: 'ok', healthy: true });
       return;
     }
+    if (path === '/openapi.json') {
+      this._sendJSON(response, 200, OPENAPI_DOCUMENT);
+      return;
+    }
     if (path === '/readyz') {
       const ready = !this._closing && storeReady(this.store) && tsdbReady(this.tsdb);
       this._sendJSON(response, ready ? 200 : 503, {
@@ -449,10 +1035,12 @@ export class HTTPServer {
       return;
     }
     if (path === '/api/v1/stats') {
-      this._sendJSON(response, 200, this.stats());
+      this._authorize(request, 'stats:read');
+      this._sendJSON(response, 200, this._statsForRequest(request));
       return;
     }
     if (path === '/api/v1/events') {
+      this._authorize(request, 'stats:read');
       this._serveEvents(request, response);
       return;
     }
@@ -478,30 +1066,33 @@ export class HTTPServer {
     }
     if (path === '/api/v1/sql') {
       this._requireStore();
-      this._authorize(request, 'sql:query');
       const body = await this._readJSON(request);
       objectOption(body, 'SQL request body');
       const query = queryText(body.query, 'query');
+      const statement = parse(query);
+      this._authorizeSQL(request, statement);
       const result = await this._executeQuery(request, query, 'sql',
-        () => new QueryExecutor(this.store).execute(query, body.params ?? []));
+        () => new QueryExecutor(this.store).execute(statement, body.params ?? []));
       this._sendJSON(response, 200, result);
       return;
     }
     if (path === '/api/v1/admin/explain') {
       this._requireStore();
-      this._authorize(request, 'sql:query');
       const body = await this._readJSON(request);
       objectOption(body, 'Explain request body');
       const query = queryText(body.query, 'query');
-      const explained = /^\s*EXPLAIN\b/i.test(query) ? query : `EXPLAIN ${query}`;
+      const parsed = parse(query);
+      const statement = parsed.type === 'Explain'
+        ? parsed : { type: 'Explain', analyze: false, statement: parsed };
+      this._authorizeSQL(request, statement);
       const result = await this._executeQuery(request, query, 'sql-explain',
-        () => new QueryExecutor(this.store).execute(explained, body.params ?? []));
+        () => new QueryExecutor(this.store).execute(statement, body.params ?? []));
       this._sendJSON(response, 200, result);
       return;
     }
     if (path === '/api/v1/promql/query' || path === '/api/v1/promql/query_range') {
       this._requireTSDB();
-      this._authorize(request, 'sql:query');
+      this._authorize(request, 'tsdb:query');
       const body = await this._readJSON(request);
       objectOption(body, 'PromQL request body');
       const query = queryText(body.query, 'query');
@@ -662,6 +1253,34 @@ export class HTTPServer {
     if (this.rbac !== null) this.rbac.assertAuthorized(request.aegisSession.sub, permission, key);
   }
 
+  /** @param {http.IncomingMessage} request @param {object} statement */
+  _authorizeSQL(request, statement) {
+    const { permission, resources } = sqlAuthorization(statement);
+    if (resources.length === 0) {
+      this._authorize(request, permission);
+      return;
+    }
+    for (const resource of resources) this._authorize(request, permission, resource);
+  }
+
+  /** @param {http.IncomingMessage} request @returns {boolean} */
+  _isWildcardAdmin(request) {
+    if (this.rbac === null) return false;
+    try {
+      this.rbac.assertAuthorized(request.aegisSession.sub, '*');
+      return true;
+    } catch (error) {
+      if (error?.name === 'AuthorizationError') return false;
+      throw error;
+    }
+  }
+
+  /** @param {http.IncomingMessage} request */
+  _statsForRequest(request) {
+    const snapshot = this.stats();
+    return this._isWildcardAdmin(request) ? snapshot : redactStats(snapshot);
+  }
+
   /** @param {http.IncomingMessage} request */
   _readBody(request) {
     const contentLength = request.headers['content-length'];
@@ -672,6 +1291,10 @@ export class HTTPServer {
         return Promise.reject(new HTTPError(413, 'BODY_TOO_LARGE', `Request body exceeds ${this.maxBodyBytes} bytes`));
       }
     }
+    if (request.destroyed && !request.complete) {
+      request.resume();
+      return Promise.reject(new HTTPError(400, 'REQUEST_ABORTED', 'Request body closed before completion'));
+    }
     return new Promise((resolve, reject) => {
       const chunks = [];
       let size = 0;
@@ -681,6 +1304,7 @@ export class HTTPServer {
         request.off('end', onEnd);
         request.off('aborted', onAborted);
         request.off('error', onError);
+        request.off('close', onClose);
       };
       const fail = (error) => {
         if (settled) return;
@@ -705,10 +1329,12 @@ export class HTTPServer {
       };
       const onAborted = () => fail(new HTTPError(400, 'REQUEST_ABORTED', 'Request body was aborted'));
       const onError = (error) => fail(error);
+      const onClose = () => fail(new HTTPError(400, 'REQUEST_ABORTED', 'Request body closed before completion'));
       request.on('data', onData);
       request.once('end', onEnd);
       request.once('aborted', onAborted);
       request.once('error', onError);
+      request.once('close', onClose);
     });
   }
 
@@ -842,6 +1468,7 @@ export class HTTPServer {
       endpoints: [
         'GET /healthz',
         'GET /readyz',
+        'GET /openapi.json',
         'GET /api/v1/stats',
         'GET /api/v1/events',
         'GET /metrics',
@@ -895,7 +1522,7 @@ export class HTTPServer {
           response.destroy();
           return;
         }
-        const accepted = response.write(`event: metrics\ndata: ${JSON.stringify(this.stats(), jsonReplacer)}\n\n`);
+        const accepted = response.write(`event: metrics\ndata: ${JSON.stringify(this._statsForRequest(request), jsonReplacer)}\n\n`);
         if (!accepted && (response.writableLength ?? 0) > this.sseMaxBufferBytes) {
           close();
           response.destroy();
@@ -1108,6 +1735,7 @@ export class HTTPServer {
         });
       }
       this._listening = false;
+      await Promise.allSettled([...this._requests]);
     })();
     return this._closePromise;
   }

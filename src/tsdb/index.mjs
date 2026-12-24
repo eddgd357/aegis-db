@@ -771,7 +771,10 @@ function canonicalKeyFromNormalized(labels) {
   let key = '';
   for (let index = 0; index < names.length; index += 1) {
     if (index > 0) key += ',';
-    key += `${names[index]}=${JSON.stringify(labels[names[index]])}`;
+    const name = /[\u0000-\u001f\u007f",=\\]/u.test(names[index])
+      ? JSON.stringify(names[index])
+      : names[index];
+    key += `${name}=${JSON.stringify(labels[names[index]])}`;
   }
   return key;
 }
@@ -819,7 +822,7 @@ function assertSafeRegex(pattern) {
   for (let index = 0; index < pattern.length; index += 1) {
     const character = pattern[index];
     if (escaped) {
-      if (/^[1-9]$/u.test(character)) {
+      if (/^[1-9]$/u.test(character) || (character === 'k' && pattern[index + 1] === '<')) {
         throw new RangeError('regular expression backreferences are not allowed');
       }
       escaped = false;

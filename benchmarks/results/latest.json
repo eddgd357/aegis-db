@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-22T05:22:13.003Z",
+  "generatedAt": "2026-12-24T03:29:20.491Z",
   "mode": "quick",
   "seed": 714261,
   "environment": {
@@ -27,16 +27,16 @@
           "rmw": 0
         },
         "metrics": {
-          "opsPerSec": 26550.5522514869,
-          "durationMs": 3.76639999999999,
-          "p50Ms": 0.03190000000000737,
-          "p95Ms": 0.10729999999999507,
-          "p99Ms": 0.13390000000001123,
-          "maxLatencyMs": 0.1963000000000079,
+          "opsPerSec": 37184.397426839656,
+          "durationMs": 2.689300000000003,
+          "p50Ms": 0.024199999999993338,
+          "p95Ms": 0.05719999999999459,
+          "p99Ms": 0.10229999999999961,
+          "maxLatencyMs": 0.12539999999999907,
           "writeAmplification": 1.415877640203933,
           "blockCacheHitRate": 1,
-          "rssDeltaBytes": 282624,
-          "heapDeltaBytes": 539032
+          "rssDeltaBytes": 471040,
+          "heapDeltaBytes": 660720
         },
         "storage": {
           "logicalWriteBytes": 4119,
@@ -83,16 +83,16 @@
           "rmw": 0
         },
         "metrics": {
-          "opsPerSec": 50030.01801080677,
-          "durationMs": 1.9987999999999886,
-          "p50Ms": 0.007999999999995566,
-          "p95Ms": 0.08209999999999695,
-          "p99Ms": 0.26069999999999993,
-          "maxLatencyMs": 0.43089999999999407,
+          "opsPerSec": 61667.48889985197,
+          "durationMs": 1.6216000000000008,
+          "p50Ms": 0.008200000000016416,
+          "p95Ms": 0.05299999999999727,
+          "p99Ms": 0.13460000000000605,
+          "maxLatencyMs": 0.27840000000000487,
           "writeAmplification": 2.515738498789346,
           "blockCacheHitRate": 0.9848484848484849,
-          "rssDeltaBytes": 434176,
-          "heapDeltaBytes": 575200
+          "rssDeltaBytes": 729088,
+          "heapDeltaBytes": 634976
         },
         "storage": {
           "logicalWriteBytes": 413,
@@ -139,16 +139,16 @@
           "rmw": 0
         },
         "metrics": {
-          "opsPerSec": 111049.41699056156,
-          "durationMs": 0.9004999999999939,
-          "p50Ms": 0.0072999999999865395,
-          "p95Ms": 0.011799999999993815,
-          "p99Ms": 0.022899999999992815,
-          "maxLatencyMs": 0.11000000000001364,
+          "opsPerSec": 114547.53722795086,
+          "durationMs": 0.8729999999999905,
+          "p50Ms": 0.007100000000008322,
+          "p95Ms": 0.011899999999997135,
+          "p99Ms": 0.021299999999996544,
+          "maxLatencyMs": 0.09210000000001628,
           "writeAmplification": 1,
           "blockCacheHitRate": 0.99,
-          "rssDeltaBytes": 167936,
-          "heapDeltaBytes": 500968
+          "rssDeltaBytes": 90112,
+          "heapDeltaBytes": 521488
         },
         "storage": {
           "logicalWriteBytes": 0,
@@ -195,16 +195,16 @@
           "rmw": 0
         },
         "metrics": {
-          "opsPerSec": 68068.88571234101,
-          "durationMs": 1.4690999999999974,
-          "p50Ms": 0.007699999999999818,
-          "p95Ms": 0.07900000000000773,
-          "p99Ms": 0.11410000000000764,
-          "maxLatencyMs": 0.12089999999997758,
+          "opsPerSec": 81353.72600065138,
+          "durationMs": 1.2291999999999916,
+          "p50Ms": 0.00760000000002492,
+          "p95Ms": 0.058400000000006,
+          "p99Ms": 0.08690000000001419,
+          "maxLatencyMs": 0.08910000000000196,
           "writeAmplification": 2.673972602739726,
           "blockCacheHitRate": 0.9863013698630136,
-          "rssDeltaBytes": 937984,
-          "heapDeltaBytes": 864152
+          "rssDeltaBytes": 1048576,
+          "heapDeltaBytes": 670520
         },
         "storage": {
           "logicalWriteBytes": 365,
@@ -251,16 +251,16 @@
           "rmw": 0
         },
         "metrics": {
-          "opsPerSec": 18141.247755020555,
-          "durationMs": 5.51230000000001,
-          "p50Ms": 0.03300000000001546,
-          "p95Ms": 0.11570000000000391,
-          "p99Ms": 0.3283000000000129,
-          "maxLatencyMs": 0.816299999999984,
+          "opsPerSec": 18543.930571523983,
+          "durationMs": 5.392599999999987,
+          "p50Ms": 0.03350000000000364,
+          "p95Ms": 0.15780000000000882,
+          "p99Ms": 0.2768999999999835,
+          "maxLatencyMs": 0.7930000000000064,
           "writeAmplification": 2.6684931506849314,
           "blockCacheHitRate": 0.9897959183673469,
-          "rssDeltaBytes": 2928640,
-          "heapDeltaBytes": 871496
+          "rssDeltaBytes": 2965504,
+          "heapDeltaBytes": 413280
         },
         "storage": {
           "logicalWriteBytes": 365,
@@ -307,16 +307,16 @@
           "rmw": 50
         },
         "metrics": {
-          "opsPerSec": 20838.108733251604,
-          "durationMs": 4.798899999999946,
-          "p50Ms": 0.030399999999985994,
-          "p95Ms": 0.10660000000001446,
-          "p99Ms": 0.13299999999998136,
-          "maxLatencyMs": 1.0871999999999957,
+          "opsPerSec": 21435.767722020984,
+          "durationMs": 4.665099999999995,
+          "p50Ms": 0.030100000000004457,
+          "p95Ms": 0.1401000000000181,
+          "p99Ms": 0.18510000000003402,
+          "maxLatencyMs": 0.7604000000000042,
           "writeAmplification": 2.1759868421052633,
-          "blockCacheHitRate": 1,
-          "rssDeltaBytes": 81920,
-          "heapDeltaBytes": 1456936
+          "blockCacheHitRate": 0.9743589743589743,
+          "rssDeltaBytes": 20480,
+          "heapDeltaBytes": 1290040
         },
         "storage": {
           "logicalWriteBytes": 1216,
@@ -324,13 +324,13 @@
           "blockCache": {
             "capacity": 2097152,
             "capacityBytes": 2097152,
-            "byteSize": 2996,
-            "size": 1,
-            "hits": 19,
-            "misses": 0,
+            "byteSize": 3364,
+            "size": 2,
+            "hits": 38,
+            "misses": 1,
             "evictions": 0,
-            "lookups": 19,
-            "hitRate": 1
+            "lookups": 39,
+            "hitRate": 0.9743589743589743
           },
           "compaction": {
             "compactionsCompleted": 0,
@@ -360,21 +360,21 @@
     "instantQueryCount": 16,
     "rangeQueryCount": 12,
     "metrics": {
-      "samplesPerSecond": 45078.35886599775,
-      "ingestDurationMs": 8.51849999999996,
+      "samplesPerSecond": 61041.520951230465,
+      "ingestDurationMs": 6.29079999999999,
       "gorillaBytesPerSample": 8.486979166666666,
       "gorillaCompressionRatio": 1.885240871432955,
       "instantQuery": {
-        "p50Ms": 0.030100000000004457,
-        "p95Ms": 1.2060000000000173,
-        "p99Ms": 1.2060000000000173,
-        "maxLatencyMs": 1.2060000000000173
+        "p50Ms": 0.02940000000000964,
+        "p95Ms": 1.3231000000000108,
+        "p99Ms": 1.3231000000000108,
+        "maxLatencyMs": 1.3231000000000108
       },
       "rangeAggregation": {
-        "p50Ms": 0.09810000000004493,
-        "p95Ms": 6.3081000000000245,
-        "p99Ms": 6.3081000000000245,
-        "maxLatencyMs": 6.3081000000000245
+        "p50Ms": 0.05099999999998772,
+        "p95Ms": 6.047399999999982,
+        "p99Ms": 6.047399999999982,
+        "maxLatencyMs": 6.047399999999982
       }
     }
   },
@@ -396,12 +396,12 @@
         "finalVirtualTimeMs": 244,
         "metrics": {
           "virtualConsensusCommitsPerSecond": 104.16666666666667,
-          "wallClockSimulationSpeed": 3.917567843297287,
-          "wallClockCommitsPerSecond": 408.07998367680074,
-          "simulationEventsPerSecond": 6304.835747806571,
+          "wallClockSimulationSpeed": 17.65111468627902,
+          "wallClockCommitsPerSecond": 1838.6577798207313,
+          "simulationEventsPerSecond": 28407.262698230297,
           "successfulCommitRatio": 1,
           "virtualDurationMs": 192,
-          "wallDurationMs": 49.00999999999999,
+          "wallDurationMs": 10.877499999999998,
           "commitLatency": {
             "p50Ms": 3,
             "p95Ms": 5,
@@ -442,12 +442,12 @@
         "finalVirtualTimeMs": 264,
         "metrics": {
           "virtualConsensusCommitsPerSecond": 104.16666666666667,
-          "wallClockSimulationSpeed": 4.261751446664848,
-          "wallClockCommitsPerSecond": 443.93244236092164,
-          "simulationEventsPerSecond": 7302.6886768371605,
+          "wallClockSimulationSpeed": 24.154893252984845,
+          "wallClockCommitsPerSecond": 2516.134713852588,
+          "simulationEventsPerSecond": 41390.41604287507,
           "successfulCommitRatio": 1,
           "virtualDurationMs": 192,
-          "wallDurationMs": 45.05189999999999,
+          "wallDurationMs": 7.948699999999974,
           "commitLatency": {
             "p50Ms": 8,
             "p95Ms": 12,

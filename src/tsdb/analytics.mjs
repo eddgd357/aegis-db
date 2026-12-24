@@ -89,7 +89,10 @@ function arithmeticMean(values) {
   if (values.length === 0) return Number.NaN;
   let mean = 0;
   for (let index = 0; index < values.length; index += 1) {
-    mean += (values[index] - mean) / (index + 1);
+    const difference = values[index] - mean;
+    mean = Number.isFinite(difference)
+      ? mean + difference / (index + 1)
+      : mean * (index / (index + 1)) + values[index] / (index + 1);
   }
   return mean;
 }
@@ -99,6 +102,16 @@ function interpolate(lower, upper, fraction) {
   const difference = upper - lower;
   if (Number.isFinite(difference)) return lower + fraction * difference;
   return lower * (1 - fraction) + upper * fraction;
+}
+
+/** @param {number} left @param {number} leftWeight @param {number} right @param {number} rightWeight @returns {number} */
+function weightedMean(left, leftWeight, right, rightWeight) {
+  const weight = leftWeight + rightWeight;
+  const numerator = left * leftWeight + right * rightWeight;
+  if (Number.isFinite(numerator)) return numerator / weight;
+  const difference = right - left;
+  if (Number.isFinite(difference)) return left + difference * (rightWeight / weight);
+  return left * (leftWeight / weight) + right * (rightWeight / weight);
 }
 
 /** @param {number[]} values @returns {number} */
@@ -471,7 +484,7 @@ export class StreamingQuantileEstimator {
       const maximumWeight = Math.max(1, 4 * this.count * q * (1 - q) / this.compression);
       if (current.mean === next.mean || current.weight + next.weight <= maximumWeight) {
         const weight = current.weight + next.weight;
-        current.mean = (current.mean * current.weight + next.mean * next.weight) / weight;
+        current.mean = weightedMean(current.mean, current.weight, next.mean, next.weight);
         current.weight = weight;
       } else {
         merged.push(current);
@@ -494,7 +507,7 @@ export class StreamingQuantileEstimator {
       const left = merged[mergeIndex];
       const right = merged[mergeIndex + 1];
       merged.splice(mergeIndex, 2, {
-        mean: (left.mean * left.weight + right.mean * right.weight) / smallestWeight,
+        mean: weightedMean(left.mean, left.weight, right.mean, right.weight),
         weight: smallestWeight,
       });
     }
@@ -520,20 +533,20 @@ export class StreamingQuantileEstimator {
     if (target <= positions[0]) {
       if (positions[0] === 0) return this._centroids[0].mean;
       const fraction = target / positions[0];
-      return this.min + fraction * (this._centroids[0].mean - this.min);
+      return interpolate(this.min, this._centroids[0].mean, fraction);
     }
     if (target >= positions.at(-1)) {
       const last = this._centroids.at(-1);
       const remaining = this.count - positions.at(-1);
       if (remaining === 0) return last.mean;
       const fraction = (target - positions.at(-1)) / remaining;
-      return last.mean + fraction * (this.max - last.mean);
+      return interpolate(last.mean, this.max, fraction);
     }
     for (let index = 1; index < positions.length; index += 1) {
       if (target <= positions[index]) {
         const fraction = (target - positions[index - 1]) / (positions[index] - positions[index - 1]);
         const left = this._centroids[index - 1].mean;
-        return left + fraction * (this._centroids[index].mean - left);
+        return interpolate(left, this._centroids[index].mean, fraction);
       }
     }
     return this._centroids.at(-1).mean;
@@ -559,11 +572,18 @@ export function movingAverage(samples, windowSize = 3) {
   const ordered = orderedSamples(samples);
   const result = [];
   let runningTotal = 0;
+  let useStableMean = false;
   for (let index = 0; index < ordered.length; index += 1) {
-    runningTotal += ordered[index].value;
-    if (index >= windowSize) runningTotal -= ordered[index - windowSize].value;
+    if (!useStableMean) {
+      runningTotal += ordered[index].value;
+      if (index >= windowSize) runningTotal -= ordered[index - windowSize].value;
+      useStableMean = !Number.isFinite(runningTotal);
+    }
     if (index >= windowSize - 1) {
-      result.push(sampleAt(ordered[index].sample, runningTotal / windowSize));
+      const mean = useStableMean
+        ? arithmeticMean(ordered.slice(index - windowSize + 1, index + 1).map((entry) => entry.value))
+        : runningTotal / windowSize;
+      result.push(sampleAt(ordered[index].sample, mean));
     }
   }
   return result;
@@ -656,8 +676,12 @@ export function zScoreAnomalies(samples, options = {}) {
   positiveNumber(threshold, 'threshold');
   const ordered = orderedSamples(samples);
   const result = [];
+  if (ordered.length <= windowSize) return result;
+  const baseline = new Array(windowSize);
   for (let index = windowSize; index < ordered.length; index += 1) {
-    const baseline = ordered.slice(index - windowSize, index).map((entry) => entry.value);
+    for (let offset = 0; offset < windowSize; offset += 1) {
+      baseline[offset] = ordered[index - windowSize + offset].value;
+    }
     const mean = arithmeticMean(baseline);
     const deviation = Math.sqrt(populationVariance(baseline));
     const difference = ordered[index].value - mean;

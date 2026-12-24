@@ -1,4 +1,6 @@
 import { Buffer } from 'node:buffer';
+import { promises as fs } from 'node:fs';
+import { dirname } from 'node:path';
 
 import { BufferPool } from './buffer-pool.mjs';
 import {
@@ -796,15 +798,29 @@ export class BPlusTree {
   range(startKey, endKey, options) { return this.scan(startKey, endKey, options); }
   entries(startKey, endKey, options) { return this.scan(startKey, endKey, options); }
 
+  async _flush() {
+    await this.pool.flushAll();
+    await this.pageFile.commitMetadata({
+      rootPageId: this._rootPageId,
+      height: this._height,
+      entryCount: this._entryCount,
+    });
+    await this.pageFile.flush();
+  }
+
   async flush() {
+    return this._enqueue(() => this._flush());
+  }
+
+  /** @param {string} destination */
+  async checkpoint(destination) {
+    if (typeof destination !== 'string' || destination.length === 0) {
+      throw new TypeError('BPlusTree checkpoint destination must be a non-empty string');
+    }
     return this._enqueue(async () => {
-      await this.pool.flushAll();
-      await this.pageFile.commitMetadata({
-        rootPageId: this._rootPageId,
-        height: this._height,
-        entryCount: this._entryCount,
-      });
-      await this.pageFile.flush();
+      await this._flush();
+      await fs.mkdir(dirname(destination), { recursive: true });
+      await fs.copyFile(this.path, destination);
     });
   }
 
@@ -824,29 +840,23 @@ export class BPlusTree {
 
   async close() {
     if (this._closePromise !== null) return this._closePromise;
-    if (!this._opened) return;
-    this._closePromise = (async () => {
-      let firstError = null;
-      try {
-        await this._tail;
-        await this.pool.flushAll();
-      } catch (error) {
-        firstError = error;
-      }
-      try {
+    if (!this._opened && (this.pageFile === null || this.pageFile.closed)) return;
+    const closing = (async () => {
+      await this._tail;
+      if (!this.pool.closed) {
         await this.pool.close();
-      } catch (error) {
-        firstError ??= error;
-      }
-      try {
-        await this.pageFile.close();
-      } catch (error) {
-        firstError ??= error;
       }
       this._opened = false;
-      if (firstError !== null) throw firstError;
+      await this.pageFile.close();
     })();
-    return this._closePromise;
+    this._closePromise = closing;
+    try {
+      return await closing;
+    } finally {
+      if (!this.pageFile.closed && this._closePromise === closing) {
+        this._closePromise = null;
+      }
+    }
   }
 }
 

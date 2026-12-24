@@ -418,26 +418,47 @@ export class PageFile {
   /** @returns {Promise<number>} Allocated page identifier. */
   allocatePage() {
     return this._enqueue(async () => {
+      const previousMetadata = { ...this._metadata };
       let pageId;
-      if (this._metadata.freeHead !== NO_PAGE) {
-        pageId = this._metadata.freeHead;
-        const decoded = decodePage(await this._readPhysical(pageId), pageId);
-        if (decoded.type !== PAGE_TYPE_FREE || decoded.payload.length !== 4) {
-          throw new PageCorruptionError(`Page ${pageId} is not a valid free-list page`, pageId);
+      let originalPage = null;
+      let writeAttempted = false;
+      try {
+        if (this._metadata.freeHead !== NO_PAGE) {
+          pageId = this._metadata.freeHead;
+          originalPage = await this._readPhysical(pageId);
+          const decoded = decodePage(originalPage, pageId);
+          if (decoded.type !== PAGE_TYPE_FREE || decoded.payload.length !== 4) {
+            throw new PageCorruptionError(`Page ${pageId} is not a valid free-list page`, pageId);
+          }
+          const freeHead = decoded.payload.readUInt32LE(0);
+          if (!isValidPageReference(freeHead, this._metadata.nextPageId)) {
+            throw new PageCorruptionError(`Page ${pageId} has an invalid free-list link`, pageId);
+          }
+          this._metadata.freeHead = freeHead;
+        } else {
+          if (this._metadata.nextPageId >= MAX_PAGE_ID) {
+            throw new RangeError('Page identifier space is exhausted');
+          }
+          pageId = this._metadata.nextPageId;
+          this._metadata.nextPageId += 1;
         }
-        const freeHead = decoded.payload.readUInt32LE(0);
-        if (!isValidPageReference(freeHead, this._metadata.nextPageId)) {
-          throw new PageCorruptionError(`Page ${pageId} has an invalid free-list link`, pageId);
+        writeAttempted = true;
+        await this._writePhysical(encodePage(pageId, PAGE_TYPE_DATA), pageId);
+      } catch (error) {
+        this._metadata = previousMetadata;
+        if (originalPage !== null && writeAttempted) {
+          try {
+            await this._writePhysical(originalPage, pageId);
+          } catch (rollbackError) {
+            throw new AggregateError(
+              [error, rollbackError],
+              `Page ${pageId} allocation failed and its free-list entry could not be restored`,
+              { cause: error },
+            );
+          }
         }
-        this._metadata.freeHead = freeHead;
-      } else {
-        if (this._metadata.nextPageId >= MAX_PAGE_ID) {
-          throw new RangeError('Page identifier space is exhausted');
-        }
-        pageId = this._metadata.nextPageId;
-        this._metadata.nextPageId += 1;
+        throw error;
       }
-      await this._writePhysical(encodePage(pageId, PAGE_TYPE_DATA), pageId);
       this._metadataDirty = true;
       this._metrics.allocations += 1;
       return pageId;
@@ -515,25 +536,13 @@ export class PageFile {
       return;
     }
     this._closePromise = (async () => {
-      let firstError = null;
-      try {
-        await this._tail;
-        if (this._metadataDirty) {
-          await this._commitMetadataUnlocked({});
-        }
-        await this._syncUnlocked();
-      } catch (error) {
-        firstError = error;
+      await this._tail;
+      if (this._metadataDirty) {
+        await this._commitMetadataUnlocked({});
       }
-      try {
-        await this._handle.close();
-        this._handle = null;
-      } catch (error) {
-        firstError ??= error;
-      }
-      if (firstError !== null) {
-        throw firstError;
-      }
+      await this._syncUnlocked();
+      await this._handle.close();
+      this._handle = null;
     })();
     try {
       return await this._closePromise;

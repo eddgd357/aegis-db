@@ -46,8 +46,13 @@ export function loadTlsOptions(tlsOptions) {
   const resolved = { key, cert, minVersion };
   if (ca !== undefined) resolved.ca = ca;
   if (tlsOptions.passphrase !== undefined) resolved.passphrase = tlsOptions.passphrase;
-  if (tlsOptions.requestCert !== undefined) resolved.requestCert = Boolean(tlsOptions.requestCert);
-  if (tlsOptions.rejectUnauthorized !== undefined) resolved.rejectUnauthorized = Boolean(tlsOptions.rejectUnauthorized);
+  for (const name of ['requestCert', 'rejectUnauthorized']) {
+    if (tlsOptions[name] !== undefined && typeof tlsOptions[name] !== 'boolean') {
+      throw new TypeError(`tls.${name} must be a boolean`);
+    }
+  }
+  if (tlsOptions.requestCert !== undefined) resolved.requestCert = tlsOptions.requestCert;
+  if (tlsOptions.rejectUnauthorized !== undefined) resolved.rejectUnauthorized = tlsOptions.rejectUnauthorized;
   return resolved;
 }
 

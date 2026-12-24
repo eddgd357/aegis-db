@@ -9,6 +9,9 @@ const MAGIC = Object.freeze([0x41, 0x47, 0x42, 0x4d]);
 const FORMAT_VERSION = 1;
 const HEADER_BYTES = 16;
 const CHECKSUM_BYTES = 4;
+const MAX_FUZZY_DISTANCE = 2;
+const SAFE_HIGHLIGHT_TAGS = new Set(['b', 'code', 'em', 'i', 'mark', 'small', 'span', 'strong', 'sub', 'sup', 'u']);
+const HTML_ESCAPES = Object.freeze({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' });
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
 
@@ -38,6 +41,37 @@ function objectOption(value, name) {
 function nonNegativeInteger(value, name) {
   if (!Number.isSafeInteger(value) || value < 0) throw new RangeError(`${name} must be a non-negative safe integer`);
   return value;
+}
+
+/** @param {unknown} value @param {string} name @returns {number} */
+function fuzzyDistance(value, name) {
+  nonNegativeInteger(value, name);
+  if (value > MAX_FUZZY_DISTANCE) throw new RangeError(`${name} must be between 0 and ${MAX_FUZZY_DISTANCE}`);
+  return value;
+}
+
+/** @param {string} value @returns {string} */
+function escapeHtml(value) {
+  return value.replaceAll(/[&<>"']/gu, (character) => HTML_ESCAPES[character]);
+}
+
+/** @param {string} text @param {number} start @param {number} end @returns {number} */
+function codePointLength(text, start = 0, end = text.length) {
+  let length = 0;
+  for (let index = start; index < end; length += 1) {
+    index += text.codePointAt(index) > 0xffff ? 2 : 1;
+  }
+  return length;
+}
+
+/** @param {string} text @param {number} position @returns {number} */
+function offsetAtCodePoint(text, position) {
+  if (position <= 0) return 0;
+  let offset = 0;
+  for (let index = 0; index < position && offset < text.length; index += 1) {
+    offset += text.codePointAt(offset) > 0xffff ? 2 : 1;
+  }
+  return offset;
 }
 
 /** @param {unknown} value @returns {asserts value is DocumentId} */
@@ -117,13 +151,29 @@ export function levenshtein(left, right, maxDistance = Number.POSITIVE_INFINITY)
   if (a.length > b.length) [a, b] = [b, a];
   if (b.length - a.length > maxDistance) return maxDistance + 1;
 
-  let previous = new Uint32Array(a.length + 1);
-  let current = new Uint32Array(a.length + 1);
-  for (let index = 0; index <= a.length; index += 1) previous[index] = index;
+  let prefix = 0;
+  while (prefix < a.length && a[prefix] === b[prefix]) prefix += 1;
+  a = a.slice(prefix);
+  b = b.slice(prefix);
+  let suffix = 0;
+  while (suffix < a.length && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix += 1;
+  a = a.slice(0, a.length - suffix);
+  b = b.slice(0, b.length - suffix);
+  if (a.length === 0) return b.length;
+  if (b.length - a.length > maxDistance) return maxDistance + 1;
+
+  const band = Math.min(maxDistance, b.length);
+  let previous = new Array(a.length + 1).fill(Infinity);
+  let current = new Array(a.length + 1).fill(Infinity);
+  for (let index = 0; index <= Math.min(a.length, band); index += 1) previous[index] = index;
   for (let row = 1; row <= b.length; row += 1) {
-    current[0] = row;
-    let minimum = current[0];
-    for (let column = 1; column <= a.length; column += 1) {
+    const from = Math.max(0, row - band);
+    const to = Math.min(a.length, row + band);
+    if (from > to) return maxDistance + 1;
+    if (from === 0) current[0] = row;
+    else current[from - 1] = Infinity;
+    let minimum = from === 0 ? row : Infinity;
+    for (let column = Math.max(1, from); column <= to; column += 1) {
       const substitution = previous[column - 1] + (a[column - 1] === b[row - 1] ? 0 : 1);
       current[column] = Math.min(previous[column] + 1, current[column - 1] + 1, substitution);
       minimum = Math.min(minimum, current[column]);
@@ -192,18 +242,28 @@ const MAX_QUERY_DEPTH = 200;
 
 /** @param {unknown} root */
 function assertQueryDepth(root) {
-  const pending = [{ value: root, depth: 1 }];
+  const pending = [{ value: root, depth: 1, exiting: false }];
+  const active = new WeakSet();
+  const seen = new WeakSet();
   while (pending.length > 0) {
-    const { value, depth } = pending.pop();
+    const { value, depth, exiting } = pending.pop();
+    if (value === null || typeof value !== 'object' || seen.has(value)) continue;
+    if (exiting) {
+      active.delete(value);
+      seen.add(value);
+      continue;
+    }
+    if (active.has(value)) throw new SyntaxError('search query AST must not contain cycles');
     if (depth > MAX_QUERY_DEPTH) throw new SyntaxError(`search query exceeds maximum nesting depth of ${MAX_QUERY_DEPTH}`);
-    if (value === null || typeof value !== 'object') continue;
+    active.add(value);
+    pending.push({ value, depth, exiting: true });
     if (Array.isArray(value)) {
-      for (const child of value) pending.push({ value: child, depth: depth + 1 });
+      for (const child of value) pending.push({ value: child, depth: depth + 1, exiting: false });
     } else {
       if (value.type === 'term' || value.type === 'phrase' || value.type === 'empty') continue;
-      if (value.child !== undefined) pending.push({ value: value.child, depth: depth + 1 });
-      if (value.left !== undefined) pending.push({ value: value.left, depth: depth + 1 });
-      if (value.right !== undefined) pending.push({ value: value.right, depth: depth + 1 });
+      if (value.child !== undefined) pending.push({ value: value.child, depth: depth + 1, exiting: false });
+      if (value.left !== undefined) pending.push({ value: value.left, depth: depth + 1, exiting: false });
+      if (value.right !== undefined) pending.push({ value: value.right, depth: depth + 1, exiting: false });
     }
   }
 }
@@ -290,7 +350,7 @@ class QueryParser {
       const fuzzyMatch = /^(.*)~(\d*)$/su.exec(token.value);
       const raw = fuzzyMatch === null ? token.value : fuzzyMatch[1];
       let fuzzy = null;
-      if (fuzzyMatch !== null) fuzzy = fuzzyMatch[2] === '' ? this.defaultFuzzyDistance : nonNegativeInteger(Number(fuzzyMatch[2]), 'fuzzy edit distance');
+      if (fuzzyMatch !== null) fuzzy = fuzzyMatch[2] === '' ? this.defaultFuzzyDistance : fuzzyDistance(Number(fuzzyMatch[2]), 'fuzzy edit distance');
       const terms = this.analyzer.analyze(raw);
       if (terms.length === 0) return { type: 'empty' };
       if (terms.length === 1) return { type: 'term', term: terms[0].term, raw, fuzzy };
@@ -333,9 +393,9 @@ export class BM25Index {
     if (this.defaultOperator !== 'AND' && this.defaultOperator !== 'OR') {
       throw new RangeError('defaultOperator must be AND or OR');
     }
-    this.fuzzyMaxDistance = options.fuzzyMaxDistance ?? 2;
+    this.fuzzyMaxDistance = options.fuzzyMaxDistance ?? MAX_FUZZY_DISTANCE;
     this.maxFuzzyExpansions = options.maxFuzzyExpansions ?? 64;
-    nonNegativeInteger(this.fuzzyMaxDistance, 'fuzzyMaxDistance');
+    fuzzyDistance(this.fuzzyMaxDistance, 'fuzzyMaxDistance');
     if (!Number.isSafeInteger(this.maxFuzzyExpansions) || this.maxFuzzyExpansions < 1) {
       throw new RangeError('maxFuzzyExpansions must be a positive safe integer');
     }
@@ -564,23 +624,27 @@ export class BM25Index {
     const first = this.postings.get(terms[0].term);
     if (first === undefined) return new Map();
     const basePosition = terms[0].position;
-    const candidates = new Map();
-    for (const [id] of first) candidates.set(id, 0);
+    const candidates = new Set(first.keys());
     for (let index = 1; index < terms.length; index += 1) {
       const posting = this.postings.get(terms[index].term);
       if (posting === undefined) return new Map();
-      for (const id of candidates.keys()) if (!posting.has(id)) candidates.delete(id);
+      for (const id of candidates) if (!posting.has(id)) candidates.delete(id);
     }
 
     const occurrences = new Map();
-    for (const id of candidates.keys()) {
+    for (const id of candidates) {
       const firstPositions = first.get(id);
+      const cursors = new Array(terms.length).fill(0);
       let count = 0;
       for (const position of firstPositions) {
         let matches = true;
         for (let index = 1; index < terms.length; index += 1) {
+          const positions = this.postings.get(terms[index].term).get(id);
           const expected = position + terms[index].position - basePosition;
-          if (!this.postings.get(terms[index].term).get(id).includes(expected)) {
+          let cursor = cursors[index];
+          while (cursor < positions.length && positions[cursor] < expected) cursor += 1;
+          cursors[index] = cursor;
+          if (positions[cursor] !== expected) {
             matches = false;
             break;
           }
@@ -589,23 +653,22 @@ export class BM25Index {
       }
       if (count > 0) occurrences.set(id, count);
     }
-    const result = new Map();
     for (const [id, frequency] of occurrences) {
-      result.set(id, this._score(occurrences.size, frequency, this.documents.get(id).length));
+      occurrences.set(id, this._score(occurrences.size, frequency, this.documents.get(id).length));
     }
-    return result;
+    return occurrences;
   }
 
   /** @param {number | null | undefined} explicit @param {SearchOptions} options @returns {number | null} */
   _fuzzyDistance(explicit, options) {
-    if (explicit !== null && explicit !== undefined) return explicit;
-    let enabled = options.fuzzy ?? false;
+    if (explicit !== null && explicit !== undefined) return fuzzyDistance(explicit, 'fuzzy edit distance');
+    const enabled = options.fuzzy ?? false;
     if (enabled === false) return null;
+    if (typeof enabled !== 'boolean' && typeof enabled !== 'number') throw new TypeError('fuzzy must be a boolean or an edit distance');
     const distance = typeof enabled === 'number'
       ? enabled
       : options.maxEditDistance ?? options.fuzzyDistance ?? this.fuzzyMaxDistance;
-    nonNegativeInteger(distance, 'fuzzy edit distance');
-    return distance;
+    return fuzzyDistance(distance, 'fuzzy edit distance');
   }
 
   /** @param {string} term @param {number} distance @param {number} limit @returns {Array<{ term: string, distance: number }>} */
@@ -614,10 +677,20 @@ export class BM25Index {
     const matches = [];
     for (const candidate of this.postings.keys()) {
       const candidateDistance = levenshtein(term, candidate, distance);
-      if (candidateDistance <= distance) matches.push({ term: candidate, distance: candidateDistance });
+      if (candidateDistance > distance) continue;
+      const match = { term: candidate, distance: candidateDistance };
+      let insertion = matches.length;
+      for (let index = 0; index < matches.length; index += 1) {
+        const other = matches[index];
+        if (candidateDistance < other.distance || (candidateDistance === other.distance && candidate < other.term)) {
+          insertion = index;
+          break;
+        }
+      }
+      if (insertion < limit) matches.splice(insertion, 0, match);
+      if (matches.length > limit) matches.pop();
     }
-    matches.sort((left, right) => left.distance - right.distance || (left.term < right.term ? -1 : left.term > right.term ? 1 : 0));
-    return matches.slice(0, limit);
+    return matches;
   }
 
   /** @param {QueryNode} node @param {SearchOptions} options @param {Set<string>} terms */
@@ -637,31 +710,61 @@ export class BM25Index {
     else for (const match of this._expandTerm(node.term, fuzzy, options.maxFuzzyExpansions ?? this.maxFuzzyExpansions)) terms.add(match.term);
   }
 
-  /** @param {string} text @param {Set<string>} terms @param {SearchOptions} options @returns {string} */
-  _snippet(text, terms, options) {
+  /** @param {QueryNode} node @param {AnalyzedToken[]} tokens @returns {number | null} */
+  _findPhraseAnchor(node, tokens) {
+    if (node.type === 'and' || node.type === 'or') {
+      return this._findPhraseAnchor(node.left, tokens) ?? this._findPhraseAnchor(node.right, tokens);
+    }
+    if (node.type !== 'phrase') return null;
+    const byPosition = new Map(tokens.map((token) => [token.position, token]));
+    const basePosition = node.terms[0].position;
+    for (const token of tokens) {
+      if (token.term !== node.terms[0].term) continue;
+      let matches = true;
+      for (let index = 1; index < node.terms.length; index += 1) {
+        const expected = token.position + node.terms[index].position - basePosition;
+        if (byPosition.get(expected)?.term !== node.terms[index].term) {
+          matches = false;
+          break;
+        }
+      }
+      if (matches) return token.start;
+    }
+    return null;
+  }
+
+  /** @param {string} text @param {Set<string>} terms @param {SearchOptions} options @param {number | null} [anchor=null] @returns {string} */
+  _snippet(text, terms, options, anchor = null) {
     const maximum = options.snippetLength ?? 180;
     if (!Number.isSafeInteger(maximum) || maximum < 1) throw new RangeError('snippetLength must be a positive safe integer');
     const tag = options.highlightTag ?? 'mark';
-    if (typeof tag !== 'string' || !/^[A-Za-z][A-Za-z0-9-]*$/u.test(tag)) throw new RangeError('highlightTag must be a valid HTML tag name');
+    if (typeof tag !== 'string' || !SAFE_HIGHLIGHT_TAGS.has(tag)) {
+      throw new RangeError(`highlightTag must be one of: ${[...SAFE_HIGHLIGHT_TAGS].join(', ')}`);
+    }
     const tokens = this.analyzer.analyze(text).filter((token) => terms.has(token.term));
-    let start = 0;
-    if (tokens.length > 0 && text.length > maximum) start = Math.max(0, tokens[0].start - Math.floor(maximum / 3));
-    let end = Math.min(text.length, start + maximum);
-    if (text.length - end < maximum / 4) end = text.length;
-    start = Math.max(0, Math.min(start, Math.max(0, end - maximum)));
-    if (start > 0 && start < text.length && /[\uDC00-\uDFFF]/u.test(text[start])) start -= 1;
-    if (end < text.length && /[\uD800-\uDBFF]/u.test(text[end - 1])) end += 1;
+    const totalLength = codePointLength(text);
+    let startPosition = 0;
+    if (totalLength > maximum) {
+      const matchOffset = anchor ?? tokens[0]?.start ?? 0;
+      startPosition = Math.max(0, codePointLength(text, 0, matchOffset) - Math.floor(maximum / 3));
+    }
+    let endPosition = Math.min(totalLength, startPosition + maximum);
+    startPosition = Math.max(0, endPosition - maximum);
+    endPosition = Math.min(totalLength, startPosition + maximum);
+    const start = offsetAtCodePoint(text, startPosition);
+    const end = offsetAtCodePoint(text, endPosition);
 
     let snippet = start > 0 ? '…' : '';
     let cursor = start;
     for (const token of tokens) {
-      if (token.end <= start || token.start >= end) continue;
-      if (token.start < start || token.end > end) continue;
-      snippet += text.slice(cursor, token.start);
-      snippet += `<${tag}>${text.slice(token.start, token.end)}</${tag}>`;
-      cursor = token.end;
+      const matchStart = Math.max(start, token.start);
+      const matchEnd = Math.min(end, token.end);
+      if (matchStart >= matchEnd || matchStart < cursor) continue;
+      snippet += escapeHtml(text.slice(cursor, matchStart));
+      snippet += `<${tag}>${escapeHtml(text.slice(matchStart, matchEnd))}</${tag}>`;
+      cursor = matchEnd;
     }
-    snippet += text.slice(cursor, end);
+    snippet += escapeHtml(text.slice(cursor, end));
     if (end < text.length) snippet += '…';
     return snippet;
   }
@@ -677,6 +780,24 @@ export class BM25Index {
     const defaultOperator = (options.defaultOperator ?? this.defaultOperator).toUpperCase();
     if (defaultOperator !== 'AND' && defaultOperator !== 'OR') throw new RangeError('defaultOperator must be AND or OR');
     const ast = new QueryParser(query, this.analyzer, defaultOperator, this.fuzzyMaxDistance).parse();
+    return this._searchAst(ast, options);
+  }
+
+  /** @param {string} phrase @param {SearchOptions | number} [options={}] @returns {ReturnType<BM25Index['search']>} */
+  searchPhrase(phrase, options = {}) {
+    assertText(phrase, 'phrase');
+    const terms = this.analyzer.analyze(phrase);
+    const ast = terms.length === 0 ? { type: 'empty' } : { type: 'phrase', terms, raw: phrase };
+    return this._searchAst(ast, options);
+  }
+
+  /** @param {QueryNode} ast @param {SearchOptions | number} [options={}] @returns {ReturnType<BM25Index['search']>} */
+  _searchAst(ast, options = {}) {
+    if (typeof options === 'number') options = { limit: options };
+    objectOption(options, 'search options');
+    const defaultOperator = (options.defaultOperator ?? this.defaultOperator).toUpperCase();
+    if (defaultOperator !== 'AND' && defaultOperator !== 'OR') throw new RangeError('defaultOperator must be AND or OR');
+    assertQueryDepth(ast);
     const matches = this._evaluate(ast, options);
     const limit = options.limit ?? 10;
     if (limit !== Number.POSITIVE_INFINITY) nonNegativeInteger(limit, 'search limit');
@@ -713,7 +834,10 @@ export class BM25Index {
     this._collectHighlightTerms(ast, options, highlightTerms);
     return ranked.slice(offset, limit === Number.POSITIVE_INFINITY ? undefined : offset + limit).map(({ id, score, document }) => {
       const result = { id, score, text: document.text, metadata: document.metadata };
-      if (options.snippet !== false) result.snippet = this._snippet(document.text, highlightTerms, options);
+      if (options.snippet !== false) {
+        const anchor = this._findPhraseAnchor(ast, document.tokens);
+        result.snippet = this._snippet(document.text, highlightTerms, options, anchor);
+      }
       return result;
     });
   }
@@ -727,7 +851,8 @@ export class BM25Index {
     const ast = new QueryParser(query, this.analyzer, defaultOperator, this.fuzzyMaxDistance).parse();
     const terms = new Set();
     this._collectHighlightTerms(ast, options, terms);
-    return this._snippet(text, terms, { ...options, snippetLength: options.snippetLength ?? Math.max(1, text.length) });
+    const anchor = this._findPhraseAnchor(ast, this.analyzer.analyze(text));
+    return this._snippet(text, terms, { ...options, snippetLength: options.snippetLength ?? Math.max(1, text.length) }, anchor);
   }
 
   /** @param {DocumentId} id @param {string} query @param {SearchOptions} [options={}] @returns {string | undefined} */

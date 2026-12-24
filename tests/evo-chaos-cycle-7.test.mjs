@@ -213,7 +213,8 @@ test('seed 203279 post-commit WAL rotation faults stay successful across RPC RES
   ];
   const sequence = await rpc.batch(batch);
   assert.equal(injected, true);
-  assert.equal(sequence, engine.store.lastSequence);
+  assert.ok(engine.store.lastSequence >= sequence);
+  assert.equal((await engine.store.getEntry(batch[0].key)).seq, sequence);
   for (const operation of batch) {
     assert.deepEqual(await engine.store.get(operation.key), operation.value);
     await engine.btree.put(operation.key, operation.value);

@@ -51,7 +51,7 @@ Engine checkpoints contain the LSM checkpoint, flushed TSDB files, enabled auxil
 
 ### LSM path
 
-`LSMStore` serializes writes through a WAL and applies them to a SkipList-backed `MemTable`. Each batch has one commit sequence. Internal keys sort by user bytes ascending, sequence descending, then type descending, so the first entry at or below a snapshot is its visible version. Full batches use one sequence for all final operations; a `WriteBatch` first collapses repeated keys in deterministic byte order. Recovery derives a flushed-sequence watermark from SSTable metadata and skips older WAL operations, preventing stale segments from resurrecting values already superseded on disk.
+`LSMStore` serializes writes through a WAL and applies them to a SkipList-backed `MemTable`. Each batch has one commit sequence. Concurrent durable batches can share one group fsync; a group write or synchronization failure rejects every caller and truncates the WAL back to its original prefix. Internal keys sort by user bytes ascending, sequence descending, then type descending, so the first entry at or below a snapshot is its visible version. Full batches use one sequence for all final operations; a `WriteBatch` first collapses repeated keys in deterministic byte order. Recovery applies bounded WAL file/record reads and derives a flushed-sequence watermark from SSTable metadata, preventing stale segments from resurrecting values already superseded on disk. A directory-lock release failure retains lock ownership so store close can be retried safely.
 
 A size threshold or WAL rotation threshold freezes the active table. `FlushManager` writes internal-key SSTables into L0 and publishes a `VersionEdit`. `VersionSet` supplies referenced immutable views; readers and compactions retain their views while obsolete readers and files are reclaimed later. Bloom filters reject impossible point reads, prefix-compressed blocks reduce storage, and an LRU `BlockCache` reuses decoded data blocks.
 
@@ -128,18 +128,18 @@ PromQL has an independent parser and evaluator. Selectors resolve through the TS
 
 ## Measured benchmark highlights
 
-The following is the checked-in **quick**, single-machine report generated on 2026-12-22 with Node.js `v24.18.0`, Windows/x64, and deterministic seed `714261`. It is a point-in-time result, not an SLA. Latencies are milliseconds and write amplification/cache hit rates are fractions.
+The following is the checked-in **quick**, single-machine report generated on 2026-12-24 with Node.js `v24.18.0`, Windows/x64, and deterministic seed `714261`. It is a point-in-time result, not an SLA. Latencies are milliseconds and write amplification/cache hit rates are fractions.
 
 | Workload | Ops/sec | P99 | Write amplification | Cache hit |
 |---|---:|---:|---:|---:|
-| YCSB A, update-heavy | 26,550.552 | 0.134 | 1.416 | 1.000 |
-| YCSB B, read-mostly | 50,030.018 | 0.261 | 2.516 | 0.985 |
-| YCSB C, read-only | 111,049.417 | 0.023 | 1.000 | 0.990 |
-| YCSB D, read-latest | 68,068.886 | 0.114 | 2.674 | 0.986 |
-| YCSB E, short scans | 18,141.248 | 0.328 | 2.668 | 0.990 |
-| YCSB F, read-modify-write | 20,838.109 | 0.133 | 2.176 | 1.000 |
+| YCSB A, update-heavy | 37,184.397 | 0.102 | 1.416 | 1.000 |
+| YCSB B, read-mostly | 61,667.489 | 0.135 | 2.516 | 0.985 |
+| YCSB C, read-only | 114,547.537 | 0.021 | 1.000 | 0.990 |
+| YCSB D, read-latest | 81,353.726 | 0.087 | 2.674 | 0.986 |
+| YCSB E, short scans | 18,543.931 | 0.277 | 2.668 | 0.990 |
+| YCSB F, read-modify-write | 21,435.768 | 0.185 | 2.176 | 0.974 |
 
-The TSDB run ingested 384 samples (6 series × 64) at 45,078.359 samples/sec. Gorilla used 8.487 bytes/sample (1.885× raw/compressed). Instant-query P99 was 1.206 ms and range-aggregation P99 was 6.308 ms. Clean and faulty Raft scenarios each committed 20/20 operations at 104.167 virtual commits/sec; faulty-network wall throughput was 443.932 commits/sec with P99 virtual commit latency of 13 ms. The preceding run recorded 56,235.721 samples/sec, 1.194 ms instant-query P99, 6.052 ms range-aggregation P99, and 430.866 faulty-network wall commits/sec. An earlier run recorded 50,469.869 samples/sec, 1.314 ms instant-query P99, 6.291 ms range-aggregation P99, and 434.929 faulty-network wall commits/sec. Another checked-in run recorded 56,592.929 samples/sec, 1.299 ms instant-query P99, 6.191 ms range-aggregation P99, and 430.339 faulty-network wall commits/sec. A run from 2026-12-20 recorded 35,657.576 samples/sec, 1.468 ms instant-query P99, 8.290 ms range-aggregation P99, and 379.099 faulty-network wall commits/sec. See [the full benchmark report](../benchmarks/REPORT.md), machine-local comparison history in [the optimization log](OPTIMIZATION_LOG.md), and reproducible commands in [Operations](OPERATIONS.md#tests-and-benchmarks).
+The TSDB run ingested 384 samples (6 series × 64) at 61,041.521 samples/sec. Gorilla used 8.487 bytes/sample (1.885× raw/compressed). Instant-query P99 was 1.323 ms and range-aggregation P99 was 6.047 ms. Clean and faulty Raft scenarios each committed 20/20 operations at 104.167 virtual commits/sec; faulty-network wall throughput was 2,516.135 commits/sec with P99 virtual commit latency of 13 ms. The preceding run recorded 45,078.359 samples/sec, 1.206 ms instant-query P99, 6.308 ms range-aggregation P99, and 443.932 faulty-network wall commits/sec. An earlier run recorded 56,235.721 samples/sec, 1.194 ms instant-query P99, 6.052 ms range-aggregation P99, and 430.866 faulty-network wall commits/sec. Another run recorded 50,469.869 samples/sec, 1.314 ms instant-query P99, 6.291 ms range-aggregation P99, and 434.929 faulty-network wall commits/sec. A run from 2026-12-20 recorded 35,657.576 samples/sec, 1.468 ms instant-query P99, 8.290 ms range-aggregation P99, and 379.099 faulty-network wall commits/sec. See [the full benchmark report](../benchmarks/REPORT.md), machine-local comparison history in [the optimization log](OPTIMIZATION_LOG.md), and reproducible commands in [Operations](OPERATIONS.md#tests-and-benchmarks).
 
 ## Design trade-offs and limits
 

@@ -92,6 +92,14 @@ function nodeKey(nodeId) {
   return `${typeof nodeId}:${String(nodeId)}`;
 }
 
+/** @param {{ hash: number, key: string, replica: number }} left
+ * @param {{ hash: number, key: string, replica: number }} right */
+function comparePoints(left, right) {
+  return left.hash - right.hash
+    || (left.key < right.key ? -1 : left.key > right.key ? 1 : 0)
+    || left.replica - right.replica;
+}
+
 /** A virtual-node consistent hash ring with deterministic preference lists. */
 export class ConsistentHashRing {
   /**
@@ -149,19 +157,27 @@ export class ConsistentHashRing {
     return value >>> 0;
   }
 
+  /** @param {{ id: string | number, replicas: number }} node */
+  _nodePoints(node) {
+    const key = nodeKey(node.id);
+    const points = new Array(node.replicas);
+    for (let replica = 0; replica < node.replicas; replica += 1) {
+      points[replica] = {
+        hash: this.hash(`${key}#${replica}`),
+        nodeId: node.id,
+        replica,
+        key,
+      };
+    }
+    return points;
+  }
+
   _rebuild() {
     this._points = [];
     for (const node of this._nodes.values()) {
-      for (let replica = 0; replica < node.replicas; replica += 1) {
-        this._points.push({
-          hash: this.hash(`${nodeKey(node.id)}#${replica}`),
-          nodeId: node.id,
-          replica,
-          key: nodeKey(node.id),
-        });
-      }
+      for (const point of this._nodePoints(node)) this._points.push(point);
     }
-    this._points.sort((a, b) => a.hash - b.hash || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0) || a.replica - b.replica);
+    this._points.sort(comparePoints);
   }
 
   /** @param {string | number} nodeId @param {number} [replicas] */
@@ -170,8 +186,22 @@ export class ConsistentHashRing {
     assertInteger(replicas, 'replicas', 1);
     const key = nodeKey(nodeId);
     if (this._nodes.has(key)) return false;
-    this._nodes.set(key, { id: nodeId, replicas });
-    this._rebuild();
+    const node = { id: nodeId, replicas };
+    const added = this._nodePoints(node).sort(comparePoints);
+    const existing = this._points;
+    const merged = new Array(existing.length + added.length);
+    let existingIndex = 0;
+    let addedIndex = 0;
+    for (let index = 0; index < merged.length; index += 1) {
+      if (addedIndex >= added.length || (existingIndex < existing.length
+        && comparePoints(existing[existingIndex], added[addedIndex]) <= 0)) {
+        merged[index] = existing[existingIndex++];
+      } else {
+        merged[index] = added[addedIndex++];
+      }
+    }
+    this._nodes.set(key, node);
+    this._points = merged;
     return this;
   }
 
@@ -181,8 +211,9 @@ export class ConsistentHashRing {
 
   /** @param {string | number} nodeId */
   removeNode(nodeId) {
-    const removed = this._nodes.delete(nodeKey(nodeId));
-    if (removed) this._rebuild();
+    const key = nodeKey(nodeId);
+    const removed = this._nodes.delete(key);
+    if (removed) this._points = this._points.filter((point) => point.key !== key);
     return removed;
   }
 

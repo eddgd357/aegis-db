@@ -289,14 +289,16 @@ export class MergeIterator {
       if (source.closed) {
         continue;
       }
-      source.closed = true;
       source.finished = true;
       if (typeof source.iterator.return === 'function') {
         try {
           await source.iterator.return();
+          source.closed = true;
         } catch (error) {
           firstError ??= error;
         }
+      } else {
+        source.closed = true;
       }
     }
     if (firstError !== null) {

@@ -507,6 +507,20 @@ export class RateLimiter {
     this._clientBuckets = new Map();
     this._tenantWindows = this.windowOptions === null ? null : new SlidingWindowRateLimiter(this.windowOptions);
     this._clientWindows = this.windowOptions === null ? null : new SlidingWindowRateLimiter(this.windowOptions);
+    this._checks = [];
+    if (this.tokenOptions !== null) {
+      this._checks.push(
+        Object.freeze({ scope: 'tenant:token', limiter: this._tenantBuckets, client: false }),
+        Object.freeze({ scope: 'client:token', limiter: this._clientBuckets, client: true }),
+      );
+    }
+    if (this.windowOptions !== null) {
+      this._checks.push(
+        Object.freeze({ scope: 'tenant:window', limiter: this._tenantWindows, client: false }),
+        Object.freeze({ scope: 'client:window', limiter: this._clientWindows, client: true }),
+      );
+    }
+    this._clientKeyRequired = this._checks.some((check) => check.client);
     this._admitted = 0;
     this._rejected = 0;
   }
@@ -533,17 +547,10 @@ export class RateLimiter {
     const tenant = identity(context.tenantId ?? context.tenant, 'default');
     const client = identity(context.clientId ?? context.client, 'default');
     const amount = cost ?? context.cost ?? 1;
-    const checks = [];
-    if (this.tokenOptions !== null) {
-      checks.push(['tenant:token', this._tenantBuckets, tenant, null]);
-      checks.push(['client:token', this._clientBuckets, JSON.stringify([tenant, client]), null]);
-    }
-    if (this.windowOptions !== null) {
-      checks.push(['tenant:window', this._tenantWindows, tenant, null]);
-      checks.push(['client:window', this._clientWindows, JSON.stringify([tenant, client]), null]);
-    }
+    const clientKey = this._clientKeyRequired ? JSON.stringify([tenant, client]) : '';
     const admitted = [];
-    for (const [scope, limiter, key] of checks) {
+    for (const { scope, limiter, client: clientScoped } of this._checks) {
+      const key = clientScoped ? clientKey : tenant;
       let result;
       let admittedLimiter = null;
       if (limiter instanceof SlidingWindowRateLimiter) {
@@ -1235,9 +1242,17 @@ export class Governance {
   checkRequest(context = {}) {
     objectOption(context, 'governance context');
     const identities = this._identities(context);
-    const quota = this.quotas.check({ ...context, ...identities });
+    const request = { ...context, ...identities };
+    const quota = this.quotas.check(request);
     if (!quota.allowed) return quota;
-    return this.rateLimiter.consumeWithDetails({ ...context, ...identities });
+    try {
+      const rate = this.rateLimiter.consumeWithDetails(request);
+      if (!rate.allowed) this.quotas._rollback(request);
+      return rate;
+    } catch (error) {
+      this.quotas._rollback(request);
+      throw error;
+    }
   }
 
   /**

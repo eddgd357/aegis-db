@@ -15,6 +15,7 @@ export const NONCE_BYTES = 12;
 export const TAG_BYTES = 16;
 export const DEFAULT_CONTEXT = '';
 export const DEFAULT_HKDF_INFO = 'aegis-db/envelope/v1';
+export const DEK_WRAP_CONTEXT = 'aegis-db/dek-wrap/v1';
 
 const FIXED_HEADER_BYTES = 20;
 const MAGIC_BUFFER = Buffer.from(ENVELOPE_MAGIC, 'ascii');
@@ -54,6 +55,15 @@ export class KeyNotFoundError extends EnvelopeError {
   }
 }
 
+export class KeyRetiredError extends EnvelopeError {
+  /** @param {string} keyId */
+  constructor(keyId) {
+    super(`Encryption key is retired: ${keyId}`, 'KEY_RETIRED');
+    this.name = 'KeyRetiredError';
+    this.keyId = keyId;
+  }
+}
+
 /** @param {unknown} value @param {string} name */
 function assertObject(value, name) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -74,8 +84,8 @@ function toBuffer(value, name, options = {}) {
     throw new TypeError(`${name} must be ${allowString ? 'a string, ' : ''}Buffer, or Uint8Array`);
   }
   return copy
-    ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
-    : Buffer.from(value);
+    ? Buffer.from(value)
+    : Buffer.from(value.buffer, value.byteOffset, value.byteLength);
 }
 
 /** @param {unknown} value @param {string} name @returns {Buffer} */
@@ -346,6 +356,115 @@ export function decryptEnvelope(envelope, keyOrRing, options = {}) {
   return decryptWithMetadata(envelope, encryptionKey(keyOrRing), metadata);
 }
 
+/**
+ * Wraps a 32-byte data-encryption key (DEK) in an authenticated envelope.
+ * Payloads encrypted with the DEK do not need to change when it is re-wrapped.
+ *
+ * @param {Uint8Array | string} dataKey
+ * @param {Uint8Array | string | KeyRing} keyOrRing
+ * @param {{ keyId?: string, activeKeyId?: string, context?: string,
+ *   purpose?: string, randomBytes?: (length: number) => Uint8Array }} [options]
+ * @returns {Buffer}
+ */
+export function wrapKey(dataKey, keyOrRing, options = {}) {
+  assertObject(options, 'key wrapping options');
+  const dek = encryptionKey(dataKey, 'dataKey');
+  try {
+    return encryptEnvelope(dek, keyOrRing, {
+      ...options,
+      context: options.context ?? options.purpose ?? DEK_WRAP_CONTEXT,
+    });
+  } finally {
+    dek.fill(0);
+  }
+}
+
+/**
+ * Unwraps and authenticates a DEK, enforcing the key-wrapping domain by default.
+ *
+ * @param {Uint8Array} wrappedKey
+ * @param {Uint8Array | string | KeyRing} keyOrRing
+ * @param {{ keyId?: string, context?: string, expectedContext?: string,
+ *   purpose?: string }} [options]
+ * @returns {Buffer}
+ */
+export function unwrapKey(wrappedKey, keyOrRing, options = {}) {
+  assertObject(options, 'key unwrapping options');
+  const expectedContext = options.expectedContext ?? options.context ?? options.purpose ?? DEK_WRAP_CONTEXT;
+  const dek = decryptEnvelope(wrappedKey, keyOrRing, { ...options, expectedContext });
+  return encryptionKey(dek, 'unwrapped dataKey');
+}
+
+/**
+ * Decrypts only a wrapped DEK and encrypts that same DEK under a new key version.
+ * The third argument may be a destination key/ring or an options object for
+ * rotation within the source ring.
+ *
+ * @param {Uint8Array} wrappedKey
+ * @param {Uint8Array | string | KeyRing} sourceKeyOrRing
+ * @param {Uint8Array | string | KeyRing | object} [destinationOrOptions]
+ * @param {{ sourceKeyId?: string, targetKeyId?: string, keyId?: string,
+ *   activeKeyId?: string, context?: string, expectedContext?: string,
+ *   purpose?: string, randomBytes?: (length: number) => Uint8Array }} [options]
+ * @returns {Buffer}
+ */
+export function rewrapKey(wrappedKey, sourceKeyOrRing, destinationOrOptions = {}, options = {}) {
+  let destinationKeyOrRing = sourceKeyOrRing;
+  if (destinationOrOptions instanceof KeyRing || destinationOrOptions instanceof Uint8Array
+    || typeof destinationOrOptions === 'string') {
+    destinationKeyOrRing = destinationOrOptions;
+  } else {
+    options = destinationOrOptions;
+  }
+  assertObject(options, 'key rewrapping options');
+  const dek = unwrapKey(wrappedKey, sourceKeyOrRing, {
+    keyId: options.sourceKeyId,
+    context: options.context,
+    expectedContext: options.expectedContext,
+    purpose: options.purpose,
+  });
+  try {
+    return wrapKey(dek, destinationKeyOrRing, {
+      ...options,
+      keyId: options.targetKeyId ?? options.keyId,
+    });
+  } finally {
+    dek.fill(0);
+  }
+}
+
+/**
+ * Returns true only when a non-empty iterable of envelopes all authenticate and
+ * decrypt. This checks retained historical and newly active key versions.
+ *
+ * @param {Iterable<Uint8Array>} envelopes
+ * @param {Uint8Array | string | KeyRing} keyOrRing
+ * @param {object} [options]
+ * @returns {boolean}
+ */
+export function verifyKeyRotation(envelopes, keyOrRing, options = {}) {
+  try {
+    assertObject(options, 'key rotation verification options');
+    if (envelopes === null || envelopes === undefined
+      || typeof envelopes[Symbol.iterator] !== 'function') return false;
+    let count = 0;
+    for (const envelope of envelopes) {
+      decryptEnvelope(envelope, keyOrRing, options);
+      count += 1;
+    }
+    return count > 0;
+  } catch {
+    return false;
+  }
+}
+
+export const wrapDEK = wrapKey;
+export const unwrapDEK = unwrapKey;
+export const rewrapDEK = rewrapKey;
+export const wrapDataKey = wrapKey;
+export const unwrapDataKey = unwrapKey;
+export const rewrapDataKey = rewrapKey;
+
 /** @param {Uint8Array} envelope @param {Buffer} key @param {object} metadata */
 function decryptWithMetadata(envelope, key, metadata) {
   const bytes = Buffer.from(envelope.buffer, envelope.byteOffset, envelope.byteLength);
@@ -389,6 +508,7 @@ export class KeyRing {
     }
     assertObject(options, 'KeyRing options');
     this._keys = new Map();
+    this._retired = new Set();
     this._activeKeyId = null;
     this.randomBytes = options.randomBytes ?? randomBytes;
     if (typeof this.randomBytes !== 'function') throw new TypeError('randomBytes must be a function');
@@ -431,8 +551,12 @@ export class KeyRing {
   getKey(keyId) {
     const key = this._keys.get(keyId);
     if (key === undefined) throw new KeyNotFoundError(keyId);
+    if (this._retired.has(keyId)) throw new KeyRetiredError(keyId);
     return Buffer.from(key);
   }
+
+  /** @param {string} keyId @returns {boolean} */
+  isRetired(keyId) { return this._retired.has(keyId); }
 
   /**
    * @param {string | { id?: string, keyId?: string, key: Uint8Array | string,
@@ -464,23 +588,45 @@ export class KeyRing {
   /** @param {string} keyId @returns {KeyRing} */
   activate(keyId) {
     if (!this._keys.has(keyId)) throw new KeyNotFoundError(keyId);
+    if (this._retired.has(keyId)) throw new KeyRetiredError(keyId);
     this._activeKeyId = keyId;
     return this;
   }
+
+  /**
+   * Retires a non-active version. Retired keys remain identified in metadata but
+   * cannot encrypt, decrypt, unwrap, or become active again.
+   *
+   * @param {string} keyId @returns {KeyRing}
+   */
+  retire(keyId) {
+    if (!this._keys.has(keyId)) throw new KeyNotFoundError(keyId);
+    if (keyId === this._activeKeyId) {
+      throw new EnvelopeError('The active encryption key cannot be retired', 'ACTIVE_KEY');
+    }
+    this._retired.add(keyId);
+    return this;
+  }
+
+  retireKey(...args) { return this.retire(...args); }
 
   /** @param {string} keyId @returns {boolean} */
   removeKey(keyId) {
     if (keyId === this._activeKeyId) {
       throw new EnvelopeError('The active encryption key cannot be removed', 'ACTIVE_KEY');
     }
-    return this._keys.delete(keyId);
+    const removed = this._keys.delete(keyId);
+    if (removed) this._retired.delete(keyId);
+    return removed;
   }
 
   /** @param {Uint8Array | string} plaintext @param {object} [options] @returns {Buffer} */
   encrypt(plaintext, options = {}) {
+    assertObject(options, 'encryption options');
     const keyId = options.keyId ?? options.activeKeyId ?? this._activeKeyId;
     const key = this._keys.get(keyId);
     if (key === undefined) throw new KeyNotFoundError(keyId);
+    if (this._retired.has(keyId)) throw new KeyRetiredError(keyId);
     return encryptWithKey(plaintext, key, keyId, {
       ...options,
       randomBytes: options.randomBytes ?? this.randomBytes,
@@ -489,6 +635,7 @@ export class KeyRing {
 
   /** @param {Uint8Array} envelope @param {object} [options] @returns {Buffer} */
   decrypt(envelope, options = {}) {
+    assertObject(options, 'decryption options');
     const metadata = parseEnvelopeMetadata(envelope);
     const expectedContext = options.expectedContext ?? options.context ?? options.purpose;
     if (expectedContext !== undefined && metadata.context !== expectedContext) {
@@ -499,8 +646,18 @@ export class KeyRing {
     }
     const key = this._keys.get(metadata.keyId);
     if (key === undefined) throw new KeyNotFoundError(metadata.keyId);
+    if (this._retired.has(metadata.keyId)) throw new KeyRetiredError(metadata.keyId);
     return decryptWithMetadata(envelope, key, metadata);
   }
+
+  wrapKey(dataKey, options = {}) { return wrapKey(dataKey, this, options); }
+  unwrapKey(wrappedKey, options = {}) { return unwrapKey(wrappedKey, this, options); }
+
+  rewrapKey(wrappedKey, destinationOrOptions = {}, options = {}) {
+    return rewrapKey(wrappedKey, this, destinationOrOptions, options);
+  }
+
+  verify(envelopes, options = {}) { return verifyKeyRotation(envelopes, this, options); }
 
   toJSON() {
     return { activeKeyId: this._activeKeyId, keys: this.keys };
@@ -517,8 +674,15 @@ export class EnvelopeCrypto {
   addKey(...args) { return this.keyRing.addKey(...args); }
   rotate(...args) { return this.keyRing.rotate(...args); }
   activate(...args) { return this.keyRing.activate(...args); }
+  retire(...args) { return this.keyRing.retire(...args); }
+  retireKey(...args) { return this.keyRing.retire(...args); }
+  isRetired(...args) { return this.keyRing.isRetired(...args); }
   encrypt(...args) { return this.keyRing.encrypt(...args); }
   decrypt(...args) { return this.keyRing.decrypt(...args); }
+  wrapKey(...args) { return this.keyRing.wrapKey(...args); }
+  unwrapKey(...args) { return this.keyRing.unwrapKey(...args); }
+  rewrapKey(...args) { return this.keyRing.rewrapKey(...args); }
+  verify(...args) { return this.keyRing.verify(...args); }
 }
 
 /** @param {ConstructorParameters<typeof KeyRing>[0]} [keys] @param {object} [options] */

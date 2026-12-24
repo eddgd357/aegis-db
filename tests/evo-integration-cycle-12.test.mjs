@@ -196,7 +196,7 @@ test('RPC oversized scans fail without corrupting LSM state or later requests an
 });
 
 
-test('unified CDC automatic retention rollback preserves retry and checkpoint consistency', { timeout: 30000 }, async (t) => {
+test('unified CDC retention failure preserves writes and replays outbox events before checkpoint', { timeout: 30000 }, async (t) => {
   const root = await fixture(t, 'cdc-retention-checkpoint');
   const directory = join(root, 'engine');
   const options = { ...ENGINE_OPTIONS, cdc: { maxEntries: 2, syncOnWrite: false } };
@@ -215,36 +215,37 @@ test('unified CDC automatic retention rollback preserves retry and checkpoint co
     throw new Error('Cycle 12 unified retention failure');
   };
 
-  await assert.rejects(engine.put('rejected-event', 'stored'), /Cycle 12 unified retention failure/u);
+  const rejectedSequence = await engine.put('rejected-event', 'stored');
   engine.cdc._rewriteEvents = rewrite;
-  assert.equal(engine.store.lastSequence, 3);
+  assert.equal(engine.store.lastSequence, rejectedSequence);
   assert.equal((await engine.get('rejected-event')).toString(), 'stored');
   assert.deepEqual(engine.cdc.read(), beforeEvents);
   assert.deepEqual(engine.cdc.metrics, beforeMetrics);
   assert.deepEqual(await fs.readFile(engine.cdc.filePath), beforeLog);
   assert.deepEqual(await fs.readFile(engine.cdc.statePath), beforeState);
   assert.deepEqual(await fs.readFile(engine.cdc.offsetsPath), beforeOffsets);
+  assert.equal(engine.stats().cdcPendingOutbox, 1);
 
-  assert.equal(await engine.put('retry-event', 'retained'), 4);
+  const retrySequence = await engine.put('retry-event', 'retained');
   assert.deepEqual(engine.cdc.read().map((event) => [event.lsn, event.key, event.metadata.sequence]), [
-    [2, 'second', 2],
-    [3, 'retry-event', 4],
+    [3, 'rejected-event', rejectedSequence],
+    [4, 'retry-event', retrySequence],
   ]);
-  assert.equal(engine.cdc.metrics.trimmed, 1);
+  assert.equal(engine.cdc.metrics.trimmed, 2);
   const checkpoint = await engine.checkpoint(join(root, 'checkpoint'));
   await engine.close();
 
   engine = await AegisEngine.open(checkpoint.directory, options);
   assert.equal((await engine.get('rejected-event')).toString(), 'stored');
   assert.equal((await engine.get('retry-event')).toString(), 'retained');
-  assert.equal(engine.store.lastSequence, 4);
+  assert.equal(engine.store.lastSequence, checkpoint.sequence);
   assert.deepEqual(engine.cdc.read().map((event) => [event.lsn, event.key]), [
-    [2, 'second'],
-    [3, 'retry-event'],
+    [3, 'rejected-event'],
+    [4, 'retry-event'],
   ]);
   const consumer = engine.cdc.createConsumer('cycle12');
   assert.equal(consumer.offset, 1);
-  assert.deepEqual(consumer.poll().map((event) => event.lsn), [2, 3]);
+  assert.deepEqual(consumer.poll().map((event) => event.lsn), [3, 4]);
   await engine.close();
   await assertNoTemporaryArtifacts(root);
 });

@@ -314,11 +314,11 @@ export class HNSWIndex {
   /** @param {VectorId} id @param {VectorInput} vector @param {VectorMetadata} [metadata={}] */
   upsert(id, vector, metadata = {}) {
     validateId(id);
+    const existing = this.ids.get(id);
+    if (existing === undefined) return this.add(id, vector, metadata);
     const copy = this._vector(vector);
     const properties = cloneMetadata(metadata);
-    const existing = this.ids.get(id);
-    if (existing !== undefined) return this._replace(existing, copy, properties);
-    return this.add(id, copy, properties);
+    return this._replace(existing, copy, properties);
   }
 
   /** @param {VectorId} id @returns {boolean} */

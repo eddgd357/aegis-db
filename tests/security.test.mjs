@@ -310,7 +310,10 @@ test('RBAC allows and denies every scoped permission through its role matrix', a
   assert.equal(access.authorize('alice', 'kv:read'), false);
   assert.equal(access.assertAuthorized('alice', 'sql:query'), true);
   assert.throws(() => access.assertAuthorized('bob', 'admin:compact'), AuthorizationError);
-  assert.deepEqual(PERMISSIONS, ['kv:read', 'kv:write', 'sql:query', 'tsdb:ingest', 'admin:compact']);
+  assert.deepEqual(PERMISSIONS, [
+    'kv:read', 'kv:write', 'sql:query', 'sql:write',
+    'tsdb:query', 'tsdb:ingest', 'stats:read', 'admin:compact',
+  ]);
   assert.throws(() => access.createRole('invalid', ['kv:delete']), RangeError);
 });
 

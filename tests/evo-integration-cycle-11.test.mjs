@@ -163,7 +163,7 @@ test('HTTP propagates exact SQL and PromQL errors without poisoning later aggreg
   await assertNoTemporaryArtifacts(root);
 });
 
-test('CDC state failure propagates after rollback and retry stays exact through reopen', { timeout: 30000 }, async (t) => {
+test('CDC state failure preserves committed writes and replays rejected events through reopen', { timeout: 30000 }, async (t) => {
   const root = await fixture(t, 'cdc-insert-rollback');
   const directory = join(root, 'engine');
   const options = { ...ENGINE_OPTIONS, cdc: true };
@@ -179,29 +179,33 @@ test('CDC state failure propagates after rollback and retry stays exact through 
   engine.cdc._writeState = function injectStateFailure() {
     throw new Error('Cycle 11 integrated CDC state failure');
   };
-  await assert.rejects(engine.put('versioned', 'rejected'), /Cycle 11 integrated CDC state failure/u);
+  const rejectedSequence = await engine.put('versioned', 'rejected');
   engine.cdc._writeState = writeState;
-  assert.equal(engine.store.lastSequence, 2);
+  assert.equal(engine.store.lastSequence, rejectedSequence);
   assert.equal((await engine.get('versioned')).toString(), 'rejected');
   assert.deepEqual(engine.cdc.read(), eventsBefore);
   assert.deepEqual(engine.cdc.metrics, metricsBefore);
   assert.deepEqual(await fs.readFile(engine.cdc.filePath), logBefore);
   assert.deepEqual(await fs.readFile(engine.cdc.statePath), stateBefore);
+  assert.equal(engine.stats().cdcPendingOutbox, 1);
+  assert.equal(engine.stats().cdcDrainErrors, 1);
 
-  assert.equal(await engine.put('versioned', 'recovered'), 3);
+  const recoveredSequence = await engine.put('versioned', 'recovered');
   const eventsAfter = engine.cdc.read();
-  assert.equal(eventsAfter.length, 2);
-  assert.equal(eventsAfter[1].lsn, 2);
-  assert.equal(eventsAfter[1].key, 'versioned');
-  assert.equal(eventsAfter[1].value, 'recovered');
-  assert.equal(eventsAfter[1].metadata.sequence, 3);
+  assert.equal(eventsAfter.length, 3);
+  assert.deepEqual(eventsAfter.slice(1).map((event) => [event.lsn, event.value, event.metadata.sequence]), [
+    [2, 'rejected', rejectedSequence],
+    [3, 'recovered', recoveredSequence],
+  ]);
+  assert.equal(eventsAfter.every((event) => event.key !== 'versioned' || event.transactionId === undefined), true);
+  const lastSequence = engine.store.lastSequence;
   await engine.close();
 
   engine = await AegisEngine.open(directory, options);
-  assert.equal(engine.store.lastSequence, 3);
+  assert.equal(engine.store.lastSequence, lastSequence);
   assert.equal((await engine.get('versioned')).toString(), 'recovered');
   assert.deepEqual(engine.cdc.read(), eventsAfter);
-  assert.equal(engine.cdc.nextLSN, 3);
+  assert.equal(engine.cdc.nextLSN, 4);
   await engine.close();
   await assertNoTemporaryArtifacts(root);
 });
@@ -220,9 +224,9 @@ test('coordinated checkpoint keeps CDC direct events consumer cursors and the LS
 
   const flushStarted = deferred();
   const finishFlush = deferred();
-  const flush = engine.tsdb.flush.bind(engine.tsdb);
+  const flush = engine.tsdb._flush.bind(engine.tsdb);
   let holdFlush = true;
-  engine.tsdb.flush = async (...args) => {
+  engine.tsdb._flush = async (...args) => {
     if (holdFlush) {
       holdFlush = false;
       flushStarted.resolve();
@@ -237,14 +241,14 @@ test('coordinated checkpoint keeps CDC direct events consumer cursors and the LS
   capped.commit(4);
   finishFlush.resolve();
   const checkpoint = await checkpointPromise;
-  assert.equal(checkpoint.sequence, 1);
-  assert.equal(afterSequence, 2);
+  assert.equal(checkpoint.sequence, 2);
+  assert.equal(afterSequence, 3);
   await engine.close();
 
   engine = await AegisEngine.open(checkpoint.directory, options);
   assert.equal((await engine.get('captured')).toString(), 'lsm-one');
   assert.equal(await engine.get('after-watermark'), null);
-  assert.equal(engine.store.lastSequence, 1);
+  assert.equal(engine.store.lastSequence, 2);
   assert.deepEqual(engine.cdc.read().map((event) => [event.lsn, event.key]), [
     [1, 'captured'],
     [2, 'direct-before'],

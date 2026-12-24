@@ -119,8 +119,9 @@
       <div class="badges">
         <span class="badge ok">0 npm deps</span>
         <span class="badge">Node.js 24+</span>
-        <span class="badge ok">961+ tests</span>
-        <span class="badge ok">MIT</span>
+        <span class="badge ok" id="testCountBadge">1223 tests</span>
+        <span class="badge">97 modules · 18 dirs</span>
+        <span class="badge ok">MITNC-1.0</span>
       </div>
     </div>
   </header>
@@ -137,25 +138,26 @@
       <div class="sub" data-en="0 lost, 0 corrupt · 20,688 WAL replayed" data-zh="0 丢失、0 损坏 · 重放 20,688 条日志">0 lost, 0 corrupt · 20,688 WAL replayed</div>
     </div>
     <div class="kpi">
-      <div class="label" data-en="Cold-disk reads (0.74% cache hit)" data-zh="冷盘真实读取（几乎不走缓存）">Cold-disk reads (0.74% cache hit)</div>
+      <div class="label" data-en="Cold-disk reads (128 KiB internal cache)" data-zh="冷盘读取（128 KiB 内部缓存）">Cold-disk reads (128 KiB internal cache)</div>
       <div class="val">11,596/s</div>
-      <div class="sub">P50 0.071 ms · P99 0.390 ms · L4</div>
+      <div class="sub" data-en="0.74% internal hit · ~15 MB data · OS page cache active" data-zh="内部命中率 0.74% · 约 15 MB 数据 · 操作系统页缓存仍生效">0.74% internal hit · ~15 MB data · OS page cache active</div>
     </div>
     <div class="kpi">
       <div class="label" data-en="Saturated Raft (500 ops, c=64)" data-zh="满载共识模拟（500 笔并发）">Saturated Raft (500 ops, c=64)</div>
-      <div class="val green">12,500/s</div>
-      <div class="sub" data-en="Clean virtual commits/s · faulty 6,410/s" data-zh="正常网络模拟速度 · 恶劣网络 6,410/s">Clean virtual commits/s · faulty 6,410/s</div>
+      <div class="val green">12,500 v/s + ~1,133 commits/s</div>
+      <div class="sub" data-en="Clean virtual-clock + wall-clock throughput · faulty 6,410 v/s" data-zh="正常网络虚拟时钟 + 实际时钟吞吐 · 恶劣网络 6,410 v/s">Clean virtual-clock + wall-clock throughput · faulty 6,410 v/s</div>
     </div>
   </section>
 
-  <nav class="tabs" role="tablist">
-    <button class="tab active" data-tab="perf" data-en="Measured Benchmarks" data-zh="实测性能">Measured Benchmarks</button>
-    <button class="tab" data-tab="arch" data-en="Architecture & Models" data-zh="架构与数据模型">Architecture & Models</button>
-    <button class="tab" data-tab="crash" data-en="Crash Durability" data-zh="防断电耐力">Crash Durability</button>
-    <button class="tab" data-tab="start" data-en="Quick Start" data-zh="快速上手">Quick Start</button>
+  <nav class="tabs" role="tablist" aria-label="Showcase sections">
+    <button class="tab active" id="tabbtn-perf" role="tab" aria-selected="true" aria-controls="tab-perf" tabindex="0" data-tab="perf" data-en="Measured Benchmarks" data-zh="实测性能">Measured Benchmarks</button>
+    <button class="tab" id="tabbtn-arch" role="tab" aria-selected="false" aria-controls="tab-arch" tabindex="-1" data-tab="arch" data-en="Architecture & Models" data-zh="架构与数据模型">Architecture &amp; Models</button>
+    <button class="tab" id="tabbtn-crash" role="tab" aria-selected="false" aria-controls="tab-crash" tabindex="-1" data-tab="crash" data-en="Crash Durability" data-zh="防断电耐力">Crash Durability</button>
+    <button class="tab" id="tabbtn-vector" role="tab" aria-selected="false" aria-controls="tab-vector" tabindex="-1" data-tab="vector" data-en="Vector Benchmark" data-zh="向量检索实测">Vector Benchmark</button>
+    <button class="tab" id="tabbtn-start" role="tab" aria-selected="false" aria-controls="tab-start" tabindex="-1" data-tab="start" data-en="Quick Start & Examples" data-zh="快速上手与示例">Quick Start &amp; Examples</button>
   </nav>
 
-  <section class="panel active" id="tab-perf">
+  <section class="panel active" id="tab-perf" role="tabpanel" aria-labelledby="tabbtn-perf" tabindex="0">
     <h2 data-en="Verified real measurements" data-zh="全部为本机真实实测数据">Verified real measurements</h2>
     <p class="lead" data-en="Node.js v24.18.0 on win32/x64 · deterministic seed 714261 · zero synthetic padding." data-zh="实测环境：Node.js v24.18.0 (win32/x64) · 固定随机种子 714261 · 无虚构数字。">Node.js v24.18.0 on win32/x64 · deterministic seed 714261 · zero synthetic padding.</p>
     <div class="grid-2">
@@ -176,6 +178,7 @@
       </div>
       <div class="card">
         <h3 data-en="YCSB quick throughput (ops/sec)" data-zh="YCSB 快速基准吞吐（次/秒）">YCSB quick throughput (ops/sec)</h3>
+        <p data-en="Small warm microbenchmark: 48 records, 100 ops. YCSB --full uses 2,000 records / 5,000 ops." data-zh="小规模热缓存微基准：48 条记录、100 次操作。YCSB --full 使用 2,000 条记录 / 5,000 次操作。">Small warm microbenchmark: 48 records, 100 ops. YCSB --full uses 2,000 records / 5,000 ops.</p>
         <div class="bar-row"><div class="bar-head"><span>A · Update-heavy</span><span>26,551</span></div><div class="bar-track"><div class="bar-fill" style="width:23.9%"></div></div></div>
         <div class="bar-row"><div class="bar-head"><span>B · Read-mostly</span><span>50,030</span></div><div class="bar-track"><div class="bar-fill" style="width:45.1%"></div></div></div>
         <div class="bar-row"><div class="bar-head"><span>C · Read-only</span><span>111,049</span></div><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div></div>
@@ -195,28 +198,30 @@
         </tr>
       </thead>
       <tbody>
-        <tr><td>Cold-disk YCSB (10k × 1.5 KiB)</td><td class="num">11,596 reads/s</td><td class="num">0.071 ms</td><td class="num">0.390 ms</td><td class="num">L4, 0.74% hit rate</td></tr>
+        <tr><td>Cold-disk YCSB (10k × 1.5 KiB)</td><td class="num">11,596 reads/s</td><td class="num">0.071 ms</td><td class="num">0.390 ms</td><td class="num">L4; 128 KiB internal cache, 0.74% hit; ~15 MB, OS page cache active</td></tr>
         <tr><td>Workload E soak (10k scans)</td><td class="num">5 epochs</td><td class="num">0.615–0.735 ms</td><td class="num">2.147–2.283 ms</td><td class="num">Heap plateau (-2.05 MB)</td></tr>
         <tr><td>TSDB instant (64k samples)</td><td class="num">200 queries</td><td class="num">0.008 ms</td><td class="num">0.059 ms</td><td class="num">Binary-search bounds</td></tr>
         <tr><td>TSDB range agg (64k samples)</td><td class="num">200 queries</td><td class="num">0.353 ms</td><td class="num">0.744 ms</td><td class="num">6.1x faster P50</td></tr>
-        <tr><td>Saturated Raft (clean)</td><td class="num">12,500 v/s</td><td class="num">5 ms</td><td class="num">7 ms</td><td class="num">500/500 committed</td></tr>
-        <tr><td>Saturated Raft (faulty)</td><td class="num">6,410 v/s</td><td class="num">9 ms</td><td class="num">14 ms</td><td class="num">500/500 committed</td></tr>
+        <tr><td>Saturated Raft (clean)</td><td class="num">12,500 v/s + ~1,133 commits/s wall-clock</td><td class="num">5 ms</td><td class="num">7 ms</td><td class="num">500/500 committed</td></tr>
+        <tr><td>Saturated Raft (faulty)</td><td class="num">6,410 v/s + ~1,095 commits/s wall-clock</td><td class="num">9 ms</td><td class="num">14 ms</td><td class="num">500/500 committed</td></tr>
       </tbody>
     </table>
   </section>
 
-  <section class="panel" id="tab-arch">
+  <section class="panel" id="tab-arch" role="tabpanel" aria-labelledby="tabbtn-arch" tabindex="0" hidden>
     <h2 data-en="Unified engine, zero external packages" data-zh="一体化引擎，零外部依赖">Unified engine, zero external packages</h2>
     <p class="lead" data-en="All subsystems share lifecycle management, coordinated checkpoints, and optional RBAC + TLS." data-zh="所有子引擎共享生命周期、协调快照备份，并支持可选权限登录与加密传输。">All subsystems share lifecycle management, coordinated checkpoints, and optional RBAC + TLS.</p>
     <div class="grid-2">
       <div class="card"><h3>LSMStore &amp; MVCC</h3><p data-en="Framed CRC32C WAL with group commit, SkipList MemTables, prefix-compressed SSTables, Bloom filters, LRU block cache, leveled compaction, and snapshots." data-zh="带校验和与拼车合写的预写日志、跳表内存表、压缩有序表、布隆过滤器、分层整理与事务快照。">Framed CRC32C WAL with group commit, SkipList MemTables, prefix-compressed SSTables, Bloom filters, LRU block cache, leveled compaction, and snapshots.</p></div>
       <div class="card"><h3>TSDB &amp; PromQL</h3><p data-en="Gorilla delta-of-delta timestamps and XOR float compression, inverted label index, binary-search range boundaries, retention, and downsampling." data-zh="时间与浮点无损压缩、标签倒排索引、二分定位区间查询、过期清理与降采样汇总。">Gorilla delta-of-delta timestamps and XOR float compression, inverted label index, binary-search range boundaries, retention, and downsampling.</p></div>
-      <div class="card"><h3>SQL &amp; Auxiliary Models</h3><p data-en="Rule/cost-based SQL optimizer, vectorized executor, B+Tree, BM25 full-text search, property graph, HNSW vectors, RTree geo index, and column files." data-zh="SQL 规划执行器、B+树、全文搜索、属性关系图、HNSW 向量检索、地理空间索引与列式文件。">Rule/cost-based SQL optimizer, vectorized executor, B+Tree, BM25 full-text search, property graph, HNSW vectors, RTree geo index, and column files.</p></div>
-      <div class="card"><h3>Security, Protocols &amp; Consensus</h3><p data-en="HTTPS/TLS dashboard, RESP2/RESP3 over TLS, binary RPC, RBAC session tokens, governance rate/quota limits, CDC streaming, backups, and Raft chaos simulator." data-zh="加密网页监控、加密 RESP 通道、二进制 RPC、权限登录、限流配额、变更订阅、备份恢复与共识故障模拟。">HTTPS/TLS dashboard, RESP2/RESP3 over TLS, binary RPC, RBAC session tokens, governance rate/quota limits, CDC streaming, backups, and Raft chaos simulator.</p></div>
+      <div class="card"><h3>SQL &amp; Auxiliary Models</h3><p data-en="Lexically scoped CTEs, ranking and aggregate windows with ROWS/GROUPS/RANGE frames, rule/cost-based optimization, vectorized execution, B+Tree, property graph, HNSW, RTree, and column files." data-zh="支持词法作用域 CTE、排名与聚合窗口、ROWS/GROUPS/RANGE 帧、规则与成本优化、向量化执行，以及 B+树、图、HNSW、地理与列式模型。">Lexically scoped CTEs, ranking and aggregate windows with ROWS/GROUPS/RANGE frames, rule/cost-based optimization, vectorized execution, B+Tree, property graph, HNSW, RTree, and column files.</p></div>
+      <div class="card"><h3>Security, Protocols &amp; Consensus</h3><p data-en="Deterministic OpenAPI 3.1 discovery, persistent RESP Streams, versioned key rotation and DEK rewrapping, TLS, RBAC, governance, binary RPC, CDC, backups, and Raft chaos simulation." data-zh="提供确定性 OpenAPI 3.1 接口文档、持久化 RESP Streams、版本化密钥轮换与 DEK 重包装，以及 TLS、权限、治理、二进制 RPC、CDC、备份和共识故障模拟。">Deterministic OpenAPI 3.1 discovery, persistent RESP Streams, versioned key rotation and DEK rewrapping, TLS, RBAC, governance, binary RPC, CDC, backups, and Raft chaos simulation.</p></div>
+      <div class="card"><h3>BM25 Phrases &amp; Highlights</h3><p data-en="Analyzed token positions enforce ordered phrase adjacency and preserve stopword gaps. Unicode-safe snippets escape source HTML and insert only allowlisted highlight tags." data-zh="基于词元位置保证短语顺序与相邻关系并保留停用词间隔；Unicode 安全摘要转义源文本，仅插入白名单高亮标签。">Analyzed token positions enforce ordered phrase adjacency and preserve stopword gaps. Unicode-safe snippets escape source HTML and insert only allowlisted highlight tags.</p></div>
+      <div class="card"><h3>97 Modules · Stable Facades</h3><p data-en="61 top-level and 36 internal modules across 18 directories. SQL optimizer/executor and TSDB compression facades delegate to focused internal modules without changing public APIs or binary formats." data-zh="18 个目录共 97 个模块：61 个顶层模块与 36 个内部模块。SQL 优化/执行和 TSDB 压缩外观委托给内聚子模块，公共 API 与二进制格式保持稳定。">61 top-level and 36 internal modules across 18 directories. SQL optimizer/executor and TSDB compression facades delegate to focused internal modules without changing public APIs or binary formats.</p></div>
     </div>
   </section>
 
-  <section class="panel" id="tab-crash">
+  <section class="panel" id="tab-crash" role="tabpanel" aria-labelledby="tabbtn-crash" tabindex="0" hidden>
     <h2 data-en="100 consecutive real hard kills — 0 mismatches" data-zh="连续 100 次真实强杀 —— 0 处出错">100 consecutive real hard kills — 0 mismatches</h2>
     <p class="lead" data-en="Verified on 2026-12-24 with pre-logged PENDING intents and fsync-backed ACK verification." data-zh="2026-12-24 实测：每次写入前先落盘登记意图，确认后再登记结果，随机强杀后逐条核对。">Verified on 2026-12-24 with pre-logged PENDING intents and fsync-backed ACK verification.</p>
     <div class="grid-2">
@@ -242,21 +247,60 @@
     </div>
   </section>
 
-  <section class="panel" id="tab-start">
+  <section class="panel" id="tab-vector" role="tabpanel" aria-labelledby="tabbtn-vector" tabindex="0" hidden>
+    <h2 data-en="HNSW versus exact kNN — quick matrix" data-zh="HNSW 与精确 kNN 对比 —— 快速矩阵">HNSW versus exact kNN — quick matrix</h2>
+    <p class="lead" data-en="Node.js v24.18.0 on win32/x64 · seed 714261 · 350 vectors / 32 queries per scenario · M=16, efConstruction=160, efSearch=100." data-zh="Node.js v24.18.0（win32/x64）· 固定种子 714261 · 每组 350 条向量 / 32 次查询 · M=16、efConstruction=160、efSearch=100。">Node.js v24.18.0 on win32/x64 · seed 714261 · 350 vectors / 32 queries per scenario · M=16, efConstruction=160, efSearch=100.</p>
+    <p data-en="Recall@10 uses exact brute-force top-10 IDs as ground truth. Search QPS excludes generation, index construction, warmups, and snapshots. All nine snapshot round-trips passed." data-zh="Recall@10 以精确暴力检索的前 10 个 ID 为基准。查询 QPS 不包含数据生成、索引构建、预热和快照；九组快照往返均已验证。">Recall@10 uses exact brute-force top-10 IDs as ground truth. Search QPS excludes generation, index construction, warmups, and snapshots. All nine snapshot round-trips passed.</p>
+    <table id="vectorResults">
+      <thead><tr><th>Dimension</th><th>Metric</th><th class="num">HNSW build (ms)</th><th class="num">HNSW QPS</th><th class="num">Exact QPS</th><th class="num">QPS speedup</th><th class="num">Recall@10</th><th class="num">HNSW P99 (ms)</th><th class="num" data-en="Snapshot verified" data-zh="快照验证">Snapshot verified</th></tr></thead>
+      <tbody>
+        <tr data-vector-scenario="8-cosine"><td>8D</td><td>cosine</td><td class="num">28.662</td><td class="num">11,718.178</td><td class="num">18,025.123</td><td class="num">0.650×</td><td class="num">1</td><td class="num">0.312</td><td class="num">yes</td></tr>
+        <tr data-vector-scenario="8-l2"><td>8D</td><td>l2</td><td class="num">25.093</td><td class="num">24,632.438</td><td class="num">23,161.552</td><td class="num">1.064×</td><td class="num">1</td><td class="num">0.055</td><td class="num">yes</td></tr>
+        <tr data-vector-scenario="8-dot"><td>8D</td><td>dot</td><td class="num">19.123</td><td class="num">25,250.533</td><td class="num">25,354.568</td><td class="num">0.996×</td><td class="num">1</td><td class="num">0.107</td><td class="num">yes</td></tr>
+        <tr data-vector-scenario="32-cosine"><td>32D</td><td>cosine</td><td class="num">23.017</td><td class="num">18,555.027</td><td class="num">20,291.693</td><td class="num">0.914×</td><td class="num">1</td><td class="num">0.064</td><td class="num">yes</td></tr>
+        <tr data-vector-scenario="32-l2"><td>32D</td><td>l2</td><td class="num">22.734</td><td class="num">19,583.843</td><td class="num">19,049.887</td><td class="num">1.028×</td><td class="num">1</td><td class="num">0.063</td><td class="num">yes</td></tr>
+        <tr data-vector-scenario="32-dot"><td>32D</td><td>dot</td><td class="num">19.654</td><td class="num">18,795.888</td><td class="num">21,340.447</td><td class="num">0.881×</td><td class="num">1</td><td class="num">0.135</td><td class="num">yes</td></tr>
+        <tr data-vector-scenario="128-cosine"><td>128D</td><td>cosine</td><td class="num">39.819</td><td class="num">11,188.029</td><td class="num">12,483.420</td><td class="num">0.896×</td><td class="num">1</td><td class="num">0.108</td><td class="num">yes</td></tr>
+        <tr data-vector-scenario="128-l2"><td>128D</td><td>l2</td><td class="num">28.804</td><td class="num">13,939.104</td><td class="num">16,093.341</td><td class="num">0.866×</td><td class="num">1</td><td class="num">0.087</td><td class="num">yes</td></tr>
+        <tr data-vector-scenario="128-dot"><td>128D</td><td>dot</td><td class="num">35.107</td><td class="num">12,374.802</td><td class="num">14,528.944</td><td class="num">0.852×</td><td class="num">1</td><td class="num">0.085</td><td class="num">yes</td></tr>
+      </tbody>
+    </table>
+    <div class="card" style="margin-top:18px;">
+      <div class="copy-row"><strong data-en="Reproduce the quick vector matrix" data-zh="复现快速向量基准矩阵">Reproduce the quick vector matrix</strong><button class="copy-btn" type="button" data-copy="node benchmarks/vector-bench.mjs --quick --output-dir ./tmp/vector-results">Copy</button></div>
+      <pre>node benchmarks/vector-bench.mjs --quick --output-dir ./tmp/vector-results</pre>
+    </div>
+  </section>
+
+  <section class="panel" id="tab-start" role="tabpanel" aria-labelledby="tabbtn-start" tabindex="0" hidden>
     <h2 data-en="Run in seconds" data-zh="几秒钟跑起来">Run in seconds</h2>
     <p class="lead" data-en="Requires Node.js 24+. No npm install, no build step." data-zh="只需 Node.js 24+，不用装依赖、不用编译。">Requires Node.js 24+. No npm install, no build step.</p>
     <div class="card" style="margin-bottom:14px;">
-      <div class="copy-row"><strong data-en="One-click encrypted + authenticated launcher" data-zh="一键启动（带加密传输 + 登录口令）">One-click encrypted + authenticated launcher</strong><button class="copy-btn" data-copy="node aegis-start.mjs --tls --auth --open">Copy</button></div>
+      <div class="copy-row"><strong data-en="One-click encrypted + authenticated launcher" data-zh="一键启动（带加密传输 + 登录口令）">One-click encrypted + authenticated launcher</strong><button class="copy-btn" type="button" data-copy="node aegis-start.mjs --tls --auth --open">Copy</button></div>
       <pre>node aegis-start.mjs --tls --auth --open</pre>
     </div>
     <div class="card" style="margin-bottom:14px;">
-      <div class="copy-row"><strong data-en="Run full test suite" data-zh="运行全部自动检查">Run full test suite</strong><button class="copy-btn" data-copy="npm test">Copy</button></div>
+      <div class="copy-row"><strong data-en="Run full test suite" data-zh="运行全部自动检查">Run full test suite</strong><button class="copy-btn" type="button" data-copy="npm test">Copy</button></div>
       <pre>npm test</pre>
     </div>
-    <div class="card">
-      <div class="copy-row"><strong data-en="Run 60-second OS hard-kill endurance test" data-zh="运行 60 秒强杀断电耐力实测">Run 60-second OS hard-kill endurance test</strong><button class="copy-btn" data-copy="node benchmarks/crash-endurance.mjs --duration-sec 60 --ops-per-cycle 500 --concurrency 12">Copy</button></div>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="copy-row"><strong data-en="Run 60-second OS hard-kill endurance test" data-zh="运行 60 秒强杀断电耐力实测">Run 60-second OS hard-kill endurance test</strong><button class="copy-btn" type="button" data-copy="node benchmarks/crash-endurance.mjs --duration-sec 60 --ops-per-cycle 500 --concurrency 12">Copy</button></div>
       <pre>node benchmarks/crash-endurance.mjs --duration-sec 60 --ops-per-cycle 500 --concurrency 12</pre>
     </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3 data-en="IoT telemetry on port 3001" data-zh="物联网遥测示例（3001 端口）">IoT telemetry on port 3001</h3>
+        <p data-en="Persistent sensor samples, completed-window rollups, retention, PromQL alerts, and JSON HTTP APIs." data-zh="持久化传感器样本、完整窗口降采样、保留策略、PromQL 告警与 JSON HTTP 接口。">Persistent sensor samples, completed-window rollups, retention, PromQL alerts, and JSON HTTP APIs.</p>
+        <div class="copy-row"><strong>examples/iot-telemetry/</strong><button class="copy-btn" type="button" data-copy="node examples/iot-telemetry/server.mjs">Copy</button></div>
+        <pre>node examples/iot-telemetry/server.mjs</pre>
+      </div>
+      <div class="card">
+        <h3 data-en="Semantic notes on port 3002" data-zh="语义笔记示例（3002 端口）">Semantic notes on port 3002</h3>
+        <p data-en="Local CRUD/browser UI with persistent notes, deterministic character n-gram embeddings, BM25/HNSW hybrid retrieval, and reciprocal rank fusion." data-zh="本地笔记 CRUD 与浏览器界面，使用持久化笔记、确定性字符 n-gram 向量、BM25/HNSW 混合检索与倒数排名融合。">Local CRUD/browser UI with persistent notes, deterministic character n-gram embeddings, BM25/HNSW hybrid retrieval, and reciprocal rank fusion.</p>
+        <div class="copy-row"><strong>examples/semantic-notes/</strong><button class="copy-btn" type="button" data-copy="node examples/semantic-notes/server.mjs">Copy</button></div>
+        <pre>node examples/semantic-notes/server.mjs</pre>
+      </div>
+    </div>
+    <p class="lead" style="margin-top:18px;" data-en="Verification baseline: 1223/1223 tests pass with zero failures, cancellation, or skips." data-zh="验证基线：1223/1223 项测试通过，零失败、取消或跳过。">Verification baseline: 1223/1223 tests pass with zero failures, cancellation, or skips.</p>
   </section>
 
   <footer>AegisDB · Self-contained HTML/CSS/JS (zero external assets) · Open directly in any modern browser.</footer>
@@ -273,21 +317,42 @@
     lang = lang === 'en' ? 'zh' : 'en';
     applyLang();
   });
-  document.querySelectorAll('.tab').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.querySelectorAll('.tab').forEach((t) => t.classList.remove('active'));
-      document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
-      btn.classList.add('active');
-      document.getElementById(`tab-${btn.dataset.tab}`).classList.add('active');
+
+  const tabs = [...document.querySelectorAll('.tab')];
+  const activateTab = (btn, focus = false) => {
+    tabs.forEach((tab) => {
+      const selected = tab === btn;
+      tab.classList.toggle('active', selected);
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      const panel = document.getElementById(`tab-${tab.dataset.tab}`);
+      panel.classList.toggle('active', selected);
+      panel.hidden = !selected;
+    });
+    if (focus) btn.focus();
+  };
+  tabs.forEach((btn, index) => {
+    btn.addEventListener('click', () => activateTab(btn));
+    btn.addEventListener('keydown', (event) => {
+      let next = null;
+      if (event.key === 'ArrowRight') next = (index + 1) % tabs.length;
+      if (event.key === 'ArrowLeft') next = (index + tabs.length - 1) % tabs.length;
+      if (event.key === 'Home') next = 0;
+      if (event.key === 'End') next = tabs.length - 1;
+      if (next !== null) {
+        event.preventDefault();
+        activateTab(tabs[next], true);
+      }
     });
   });
+
   document.querySelectorAll('.copy-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
+      const previous = btn.textContent;
       try {
         await navigator.clipboard.writeText(btn.dataset.copy);
-        const prev = btn.textContent;
         btn.textContent = lang === 'zh' ? '已复制' : 'Copied!';
-        setTimeout(() => { btn.textContent = prev; }, 1200);
+        setTimeout(() => { btn.textContent = previous; }, 1200);
       } catch {
         btn.textContent = btn.dataset.copy;
       }

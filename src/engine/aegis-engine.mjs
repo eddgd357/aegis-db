@@ -25,6 +25,9 @@ import { HNSWIndex } from '../vector/hnsw.mjs';
 
 const FORMAT_VERSION = 1;
 const SERVER_PROTOCOLS = Object.freeze(['http', 'resp', 'rpc']);
+const CDC_OUTBOX_PREFIX = '\0__aegis_cdc_outbox__:';
+const CDC_OUTBOX_VERSION = 1;
+const CDC_TRANSACTION_WRITE = Symbol('cdcTransactionWrite');
 
 /** @param {unknown} value @param {string} name @returns {object} */
 function objectOption(value, name) {
@@ -100,6 +103,18 @@ function cdcData(value) {
   return Buffer.from(text, 'utf8').equals(input)
     ? { value: text, encoding: 'utf8' }
     : { value: input.toString('base64'), encoding: 'base64' };
+}
+
+/** @param {Uint8Array} prefix @returns {Buffer | undefined} */
+function prefixSuccessor(prefix) {
+  const result = Buffer.from(prefix);
+  for (let index = result.length - 1; index >= 0; index -= 1) {
+    if (result[index] < 0xff) {
+      result[index] += 1;
+      return result.subarray(0, index + 1);
+    }
+  }
+  return undefined;
 }
 
 /** @param {unknown} error @param {Error[]} errors */
@@ -247,6 +262,15 @@ export class AegisEngine extends EventEmitter {
     this._closePromise = null;
     this._checkpointTail = Promise.resolve();
     this._unpatchStore = null;
+    this._cdcOriginalWriteBatch = null;
+    this._cdcDrainTail = Promise.resolve();
+    this._cdcPendingOutbox = 0;
+    this._cdcDrainErrors = 0;
+    this._lastCDCError = null;
+    this._onCDCError = this.options.onCDCError ?? null;
+    if (this._onCDCError !== null && typeof this._onCDCError !== 'function') {
+      throw new TypeError('onCDCError must be a function');
+    }
 
     this.store = null;
     this.lsm = null;
@@ -408,6 +432,7 @@ export class AegisEngine extends EventEmitter {
         });
       }
       this._installCDCMirror();
+      await this._drainCDCOutbox();
     }
 
     if (this.options.rbac) {
@@ -426,51 +451,212 @@ export class AegisEngine extends EventEmitter {
 
   _installCDCMirror() {
     const store = this.store;
+    if (typeof store?._scanInternal !== 'function' || typeof store?.getEntry !== 'function') {
+      throw new TypeError('CDC requires a store with internal scan and getEntry support');
+    }
     const original = store.writeBatch;
+    const originalTransactionWrite = store._writeTransactionBatch;
+    const originalCommit = store.commitTransaction;
+    this._cdcOriginalWriteBatch = original;
+    if (typeof originalTransactionWrite === 'function') {
+      store._writeTransactionBatch = (operations, options = {}) => originalTransactionWrite.call(
+        store, operations, { ...options, [CDC_TRANSACTION_WRITE]: true },
+      );
+    }
+    store.commitTransaction = async (...args) => {
+      if (typeof originalCommit === 'function') await originalCommit.apply(store, args);
+      await this._drainCDCOutbox();
+    };
     store.writeBatch = async (operations, options = {}) => {
       const batch = operations instanceof WriteBatch ? operations : new WriteBatch(operations);
       const final = batch.finalOperations();
-      const sequence = await original.call(store, operations, options);
-      if (final.length > 0 && this.cdc !== null && !this.cdc.closed) {
+      const prefix = Buffer.from(CDC_OUTBOX_PREFIX);
+      if (final.some((operation) => operation.key.subarray(0, prefix.length).equals(prefix))) {
+        throw new RangeError('The CDC outbox key prefix is reserved for internal use');
+      }
+      let sequence;
+      if (final.length > 0 && this.cdc !== null) {
+        const atomic = new WriteBatch(final);
+        const batchId = randomUUID();
         for (let index = 0; index < final.length; index += 1) {
           const operation = final[index];
           const key = cdcData(operation.key);
+          const outboxId = `${batchId}:${index}`;
           const metadata = {
             source: 'lsm',
-            sequence,
             batchIndex: index,
             batchSize: final.length,
             keyEncoding: key.encoding,
           };
-          let event;
+          const event = {
+            type: operation.type === 'put' ? 'PUT' : 'DELETE',
+            key: key.value,
+            metadata,
+            ...(typeof options.transactionId === 'string' || Number.isSafeInteger(options.transactionId)
+              ? { transactionId: options.transactionId }
+              : {}),
+          };
           if (operation.type === 'put') {
             const value = cdcData(operation.value);
             metadata.valueEncoding = value.encoding;
-            event = this.cdc.put(key.value, value.value, {
-              metadata,
-              ...(typeof options.transactionId === 'string' || Number.isSafeInteger(options.transactionId)
-                ? { transactionId: options.transactionId }
-                : {}),
-            });
-          } else {
-            event = this.cdc.delete(key.value, {
-              metadata,
-              ...(typeof options.transactionId === 'string' || Number.isSafeInteger(options.transactionId)
-                ? { transactionId: options.transactionId }
-                : {}),
-            });
+            event.value = value.value;
           }
-          this.emit('cdc', event);
-          this.emit('change', event);
+          atomic.put(`${CDC_OUTBOX_PREFIX}${outboxId}`, JSON.stringify({
+            version: CDC_OUTBOX_VERSION,
+            id: outboxId,
+            event,
+          }));
         }
+        sequence = await original.call(store, atomic, options);
+      } else {
+        sequence = await original.call(store, operations, options);
       }
+      if (options[CDC_TRANSACTION_WRITE] !== true) await this._drainCDCOutbox();
       return sequence;
     };
     this._unpatchStore = () => {
       if (store.writeBatch !== original) store.writeBatch = original;
+      if (typeof originalTransactionWrite === 'function') {
+        store._writeTransactionBatch = originalTransactionWrite;
+      }
+      if (originalCommit === undefined) delete store.commitTransaction;
+      else store.commitTransaction = originalCommit;
       this._unpatchStore = null;
+      this._cdcOriginalWriteBatch = null;
     };
   }
+
+  /** @param {unknown} error @param {object} context */
+  _reportCDCError(error, context) {
+    const normalized = error instanceof Error ? error : new Error(String(error));
+    this._cdcDrainErrors += 1;
+    this._lastCDCError = normalized.message;
+    if (this._onCDCError !== null) {
+      try {
+        const result = this._onCDCError(normalized, { ...context });
+        if (result !== null && typeof result?.then === 'function') {
+          Promise.resolve(result).catch(() => undefined);
+        }
+      } catch {
+      }
+    }
+  }
+
+  async _readCDCOutbox() {
+    const entries = [];
+    const start = Buffer.from(CDC_OUTBOX_PREFIX);
+    const end = prefixSuccessor(start);
+    for await (const [key] of this.store._scanInternal(start, end)) {
+      const stored = await this.store.getEntry(key);
+      if (stored === null || stored.type === 'delete') continue;
+      const envelope = JSON.parse(stored.value.toString('utf8'));
+      if (envelope?.version !== CDC_OUTBOX_VERSION || typeof envelope.id !== 'string'
+        || envelope.id.length === 0 || envelope.event === null || typeof envelope.event !== 'object') {
+        throw new Error('Invalid CDC outbox envelope');
+      }
+      entries.push({
+        key: Buffer.from(key),
+        id: envelope.id,
+        event: envelope.event,
+        sequence: stored.seq,
+      });
+    }
+    entries.sort((left, right) => left.sequence - right.sequence
+      || (left.event.metadata?.batchIndex ?? 0) - (right.event.metadata?.batchIndex ?? 0)
+      || left.key.compare(right.key));
+    return entries;
+  }
+
+  /** @param {object} event */
+  async _appendCDCEvent(event) {
+    const options = {
+      metadata: event.metadata,
+      ...(event.transactionId === undefined ? {} : { transactionId: event.transactionId }),
+    };
+    if (event.type === 'PUT' && typeof this.cdc.put === 'function') {
+      return this.cdc.put(event.key, event.value, options);
+    }
+    if (event.type === 'DELETE' && typeof this.cdc.delete === 'function') {
+      return this.cdc.delete(event.key, options);
+    }
+    return this.cdc.append(event);
+  }
+
+  async _drainCDCOutboxNow() {
+    const result = { drained: 0, duplicates: 0, pending: this._cdcPendingOutbox };
+    if (this.cdc === null || this._cdcOriginalWriteBatch === null || this.store === null) {
+      result.pending = 0;
+      return result;
+    }
+    try {
+      const deliveredIds = new Set();
+      if (typeof this.cdc.read === 'function') {
+        for (const event of this.cdc.read({ fromLsn: 0 })) {
+          if (typeof event.metadata?.outboxId === 'string') deliveredIds.add(event.metadata.outboxId);
+        }
+      }
+      const entries = await this._readCDCOutbox();
+      this._cdcPendingOutbox = entries.length;
+      result.pending = entries.length;
+      for (const entry of entries) {
+        const duplicate = deliveredIds.has(entry.id);
+        if (!duplicate) {
+          const event = {
+            ...entry.event,
+            metadata: {
+              ...entry.event.metadata,
+              sequence: entry.sequence,
+              outboxId: entry.id,
+            },
+          };
+          try {
+            const appended = await this._appendCDCEvent(event);
+            deliveredIds.add(entry.id);
+            this.emit('cdc', appended);
+            this.emit('change', appended);
+            result.drained += 1;
+          } catch (error) {
+            this._reportCDCError(error, {
+              phase: 'append', outboxId: entry.id, sequence: entry.sequence, event,
+            });
+            break;
+          }
+        } else {
+          result.duplicates += 1;
+        }
+        try {
+          await this._cdcOriginalWriteBatch.call(this.store, [{ type: 'delete', key: entry.key }]);
+          this._cdcPendingOutbox = Math.max(0, this._cdcPendingOutbox - 1);
+        } catch (error) {
+          this._reportCDCError(error, {
+            phase: 'delete', outboxId: entry.id, sequence: entry.sequence,
+          });
+          break;
+        }
+      }
+    } catch (error) {
+      this._reportCDCError(error, { phase: 'scan' });
+    }
+    result.pending = this._cdcPendingOutbox;
+    return result;
+  }
+
+  _drainCDCOutbox() {
+    const operation = this._cdcDrainTail.then(
+      () => this._drainCDCOutboxNow(),
+      () => this._drainCDCOutboxNow(),
+    );
+    this._cdcDrainTail = operation.then(() => undefined, () => undefined);
+    return operation;
+  }
+
+  async drainCDCOutbox() {
+    this._requireOpen();
+    if (this.cdc === null) return { drained: 0, duplicates: 0, pending: 0 };
+    return this._drainCDCOutbox();
+  }
+
+  drainCDC() { return this.drainCDCOutbox(); }
 
   async _cleanupFailedOpen() {
     this._unpatchStore?.();
@@ -746,11 +932,23 @@ export class AegisEngine extends EventEmitter {
       try {
         const lsm = await this.store.checkpoint(join(staging, 'lsm'));
         const sequence = lsm.sequence;
-        await this.tsdb.flush();
-        await fs.cp(this.tsdb.directory, join(staging, 'tsdb'), { recursive: true });
+        if (typeof this.tsdb._enqueue === 'function' && typeof this.tsdb._flush === 'function') {
+          await this.tsdb._enqueue(async () => {
+            await this.tsdb._flush();
+            await this.tsdb._wal.sync();
+            await fs.cp(this.tsdb.directory, join(staging, 'tsdb'), { recursive: true });
+          });
+        } else {
+          await this.tsdb.flush();
+          await fs.cp(this.tsdb.directory, join(staging, 'tsdb'), { recursive: true });
+        }
         if (this.btree !== null) {
-          await this.btree.flush();
-          await fs.copyFile(this.btree.path, join(staging, 'btree.agb'));
+          if (typeof this.btree.checkpoint === 'function') {
+            await this.btree.checkpoint(join(staging, 'btree.agb'));
+          } else {
+            await this.btree.flush();
+            await fs.copyFile(this.btree.path, join(staging, 'btree.agb'));
+          }
         }
         await this._saveAuxiliary(staging);
         await this.columns.finish();
@@ -808,12 +1006,18 @@ export class AegisEngine extends EventEmitter {
       vectors: this.vectors?.stats() ?? null,
       rtree: this.rtree?.stats() ?? null,
       columns: this.columns?.stats() ?? null,
+      cdcPendingOutbox: this.cdc === null ? 0 : this._cdcPendingOutbox,
+      cdcDrainErrors: this._cdcDrainErrors,
+      lastCDCError: this._lastCDCError,
       cdc: this.cdc === null ? null : {
         enabled: true,
         path: this.cdc.filePath,
         size: this.cdc.size,
         lastLSN: this.cdc.lastLSN,
         closed: this.cdc.closed,
+        pendingOutbox: this._cdcPendingOutbox,
+        drainErrors: this._cdcDrainErrors,
+        lastError: this._lastCDCError,
         ...this.cdc.metrics,
       },
       rbac: this.rbac === null ? null : {
@@ -869,6 +1073,9 @@ export class AegisEngine extends EventEmitter {
         if (typeof this.store?._drainWrites === 'function') await this.store._drainWrites();
       } catch (error) {
         captureError(error, errors);
+      }
+      if (this.cdc !== null && this.store !== null && !this.store.closed) {
+        await this._drainCDCOutbox();
       }
       for (const resource of [this.columns, this.cdc, this.tsdb, this.btree, this.store]) {
         if (resource === null || typeof resource.close !== 'function') continue;

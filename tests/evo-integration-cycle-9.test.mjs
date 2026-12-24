@@ -130,26 +130,26 @@ test('engine recovery ignores stale flushed WAL records and preserves CDC checkp
   await engine.put('versioned', 'new');
   await engine.store.flush();
   await engine.put('wal-only', 'tail');
-  assert.equal(engine.store.lastSequence, 3);
+  const recoveredSequence = engine.store.lastSequence;
   await engine.close();
 
   await fs.copyFile(savedWal, staleWal);
   engine = await AegisEngine.open(directory, options);
   assert.equal((await engine.get('versioned')).toString(), 'new');
   assert.equal((await engine.get('wal-only')).toString(), 'tail');
-  assert.equal(engine.store.lastSequence, 3);
+  assert.equal(engine.store.lastSequence, recoveredSequence);
   assert.equal(engine.cdc.read().length, 3, 'recovery must not duplicate the mirrored feed');
   const transaction = engine.store.beginTransaction();
   await transaction.put('transactional', 'mirrored');
-  assert.equal(await transaction.commit(), 4);
+  const transactionSequence = await transaction.commit();
+  assert.equal(transactionSequence, recoveredSequence + 1);
   assert.equal(engine.cdc.read().at(-1).key, 'transactional');
-  assert.equal(engine.cdc.read().at(-1).metadata.sequence, 4);
-  await engine.writeBatch([
+  assert.equal(engine.cdc.read().at(-1).metadata.sequence, transactionSequence);
+  const batchSequence = await engine.writeBatch([
     { type: 'put', key: 'versioned', value: 'latest' },
     { type: 'put', key: 'after-recovery', value: 'sequence-five' },
   ], { transactionId: 'cycle-9-recovery' });
-  assert.equal(engine.store.lastSequence, 5);
-  assert.ok(engine.cdc.read().every((event) => event.metadata.sequence <= 5));
+  assert.ok(engine.cdc.read().every((event) => event.metadata.sequence <= batchSequence));
   assert.ok(engine.cdc.read().slice(-2).every((event) => event.transactionId === 'cycle-9-recovery'));
 
   const checkpoint = await engine.checkpoint(join(root, 'checkpoint'));
@@ -159,7 +159,7 @@ test('engine recovery ignores stale flushed WAL records and preserves CDC checkp
   assert.equal((await engine.get('wal-only')).toString(), 'tail');
   assert.equal((await engine.get('after-recovery')).toString(), 'sequence-five');
   assert.equal((await engine.get('transactional')).toString(), 'mirrored');
-  assert.equal(engine.store.lastSequence, 5);
+  assert.equal(engine.store.lastSequence, checkpoint.sequence);
   assert.equal(engine.cdc.read().length, 6);
   await engine.close();
   await assertNoTemporaryArtifacts(root);

@@ -15,6 +15,7 @@ const DEFAULT_BLOCK_DURATION_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_MAX_HEAD_SAMPLES = 100_000;
 const DEFAULT_LOOKBACK_MS = 5 * 60 * 1000;
 const MAX_WAL_FRAME_BYTES = 64 * 1024 * 1024;
+const DEFAULT_MAX_WAL_FILE_BYTES = 256 * 1024 * 1024;
 const ROLLUP_FUNCTIONS = Object.freeze(['avg', 'min', 'max', 'sum', 'count']);
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -57,6 +58,13 @@ function sampleValue(value) {
     throw new TypeError('sample value must be a finite number');
   }
   return value;
+}
+
+/** @param {Record<string, string>} labels @returns {string} */
+function legacySeriesKey(labels) {
+  return Object.keys(labels).sort()
+    .map((name) => `${name}=${JSON.stringify(labels[name])}`)
+    .join(',');
 }
 
 /** @param {Sample[]} samples @param {number} timestamp @param {boolean} includeEqual @returns {number} */
@@ -119,9 +127,22 @@ async function atomicWrite(path, data) {
 }
 
 /** @param {unknown} record @returns {Uint8Array} */
-function encodeWalFrame(record) {
-  const payload = textEncoder.encode(JSON.stringify(record));
+function encodeWalPayload(record) {
+  if (record === null || typeof record !== 'object' || Array.isArray(record)) {
+    throw new TypeError('TSDB WAL record must be an object');
+  }
+  const json = JSON.stringify(record);
+  if (typeof json !== 'string' || !json.startsWith('{')) {
+    throw new TypeError('TSDB WAL record must serialize to an object');
+  }
+  const payload = textEncoder.encode(json);
   if (payload.length > MAX_WAL_FRAME_BYTES) throw new RangeError('TSDB WAL record exceeds the frame size limit');
+  return payload;
+}
+
+/** @param {unknown} record @returns {Uint8Array} */
+function encodeWalFrame(record) {
+  const payload = encodeWalPayload(record);
   const frame = new Uint8Array(8 + payload.length);
   writeWalFrame(frame, 0, payload);
   return frame;
@@ -159,37 +180,70 @@ function decodeWal(bytes) {
 }
 
 export class TSDBWAL {
-  /** @param {string} path @param {{ syncOnWrite?: boolean }} [options={}] */
+  /** @param {string} path @param {{ syncOnWrite?: boolean, maxFileSize?: number }} [options={}] */
   constructor(path, options = {}) {
     if (typeof path !== 'string' || path.length === 0) throw new TypeError('WAL path must be non-empty');
+    objectOption(options, 'TSDB WAL options');
     this.path = path;
     this.syncOnWrite = options.syncOnWrite ?? true;
     if (typeof this.syncOnWrite !== 'boolean') throw new TypeError('syncOnWrite must be boolean');
+    this.maxFileSize = options.maxFileSize ?? DEFAULT_MAX_WAL_FILE_BYTES;
+    nonNegativeInteger(this.maxFileSize, 'maxFileSize', true);
     this._handle = null;
+    this._opened = false;
     this._queue = Promise.resolve();
+    this._rollbackError = null;
     this.recoveredRecords = 0;
     this.discardedBytes = 0;
   }
 
-  async open() {
-    let bytes;
+  open() {
+    return this._enqueue(() => this._open());
+  }
+
+  async _open() {
+    if (this._handle !== null) {
+      if (this._opened) return this;
+      await this._handle.close();
+      this._handle = null;
+    }
+    let recovered = { records: [], validBytes: 0, discardedBytes: 0 };
+    let handle;
     try {
-      bytes = await fs.readFile(this.path);
+      handle = await fs.open(this.path, 'r+');
     } catch (error) {
       if (error.code !== 'ENOENT') throw error;
-      bytes = new Uint8Array();
     }
-    const recovered = decodeWal(bytes);
-    if (recovered.discardedBytes > 0) {
-      const handle = await fs.open(this.path, 'r+');
-      try {
+    if (handle !== undefined) {
+      this._handle = handle;
+      const stat = await handle.stat();
+      if (stat.size > this.maxFileSize) throw new RangeError('TSDB WAL exceeds the configured file size limit');
+      let bytes = new Uint8Array(Math.min(stat.size, this.maxFileSize) + 1);
+      let offset = 0;
+      while (offset <= this.maxFileSize) {
+        if (offset === bytes.length) {
+          const capacity = Math.min(this.maxFileSize + 1, Math.max(64, bytes.length * 2));
+          if (capacity === bytes.length) break;
+          const expanded = new Uint8Array(capacity);
+          expanded.set(bytes);
+          bytes = expanded;
+        }
+        const { bytesRead } = await handle.read(bytes, offset, bytes.length - offset, offset);
+        if (bytesRead === 0) break;
+        offset += bytesRead;
+      }
+      if (offset > this.maxFileSize) throw new RangeError('TSDB WAL exceeds the configured file size limit');
+      recovered = decodeWal(bytes.subarray(0, offset));
+      if (recovered.discardedBytes > 0) {
         await handle.truncate(recovered.validBytes);
         await handle.sync();
-      } finally {
-        await handle.close();
       }
+      await handle.close();
+      this._handle = null;
     }
     this._handle = await fs.open(this.path, 'a');
+    this._opened = true;
+    this._rollbackError = null;
     this.recoveredRecords = recovered.records.length;
     this.discardedBytes = recovered.discardedBytes;
     this.records = recovered.records;
@@ -205,14 +259,34 @@ export class TSDBWAL {
 
   /** @param {Uint8Array} bytes @returns {Promise<void>} */
   async _write(bytes) {
-    if (this._handle === null) throw new Error('TSDB WAL is not open');
-    let offset = 0;
-    while (offset < bytes.length) {
-      const { bytesWritten } = await this._handle.write(bytes, offset, bytes.length - offset);
-      if (bytesWritten === 0) throw new Error('TSDB WAL write made no progress');
-      offset += bytesWritten;
+    if (this._handle === null || !this._opened) throw new Error('TSDB WAL is not open');
+    if (this._rollbackError !== null) {
+      throw new Error('TSDB WAL is poisoned by a failed append rollback', { cause: this._rollbackError });
     }
-    if (this.syncOnWrite && bytes.length > 0) await this._handle.sync();
+    if (bytes.length === 0) return;
+    const handle = this._handle;
+    const { size } = await handle.stat();
+    if (size + bytes.length > this.maxFileSize) {
+      throw new RangeError('TSDB WAL append exceeds the configured file size limit');
+    }
+    try {
+      let offset = 0;
+      while (offset < bytes.length) {
+        const { bytesWritten } = await handle.write(bytes, offset, bytes.length - offset);
+        if (bytesWritten === 0) throw new Error('TSDB WAL write made no progress');
+        offset += bytesWritten;
+      }
+      if (this.syncOnWrite) await handle.sync();
+    } catch (error) {
+      try {
+        await fs.truncate(this.path, size);
+        await handle.sync();
+      } catch (rollbackError) {
+        this._rollbackError = rollbackError;
+        throw new AggregateError([error, rollbackError], 'TSDB WAL append and rollback both failed', { cause: error });
+      }
+      throw error;
+    }
   }
 
   /** @param {unknown} record @returns {Promise<void>} */
@@ -229,12 +303,12 @@ export class TSDBWAL {
     const payloads = [];
     let total = 0;
     for (const record of records) {
-      const payload = textEncoder.encode(JSON.stringify(record));
-      if (payload.length > MAX_WAL_FRAME_BYTES) {
-        throw new RangeError('TSDB WAL record exceeds the frame size limit');
-      }
+      const payload = encodeWalPayload(record);
       payloads.push(payload);
       total += 8 + payload.length;
+      if (!Number.isSafeInteger(total) || total > this.maxFileSize) {
+        throw new RangeError('TSDB WAL batch exceeds the configured file size limit');
+      }
     }
     const bytes = new Uint8Array(total);
     let offset = 0;
@@ -247,7 +321,7 @@ export class TSDBWAL {
 
   async sync() {
     return this._enqueue(async () => {
-      if (this._handle === null) throw new Error('TSDB WAL is not open');
+      if (this._handle === null || !this._opened) throw new Error('TSDB WAL is not open');
       await this._handle.sync();
     });
   }
@@ -260,14 +334,16 @@ export class TSDBWAL {
       try {
         await previous.close();
         this._handle = null;
+        this._opened = false;
         const handle = await fs.open(this.path, 'w');
+        this._handle = handle;
         truncated = true;
-        try {
-          await handle.sync();
-        } finally {
-          await handle.close();
-        }
+        await handle.sync();
+        await handle.close();
+        this._handle = null;
         this._handle = await fs.open(this.path, 'a');
+        this._opened = true;
+        this._rollbackError = null;
         this.records = [];
       } catch (error) {
         if (truncated) error.tsdbWalTruncated = true;
@@ -278,7 +354,10 @@ export class TSDBWAL {
 
   async close() {
     return this._enqueue(async () => {
-      if (this._handle === null) return;
+      if (this._handle === null) {
+        this._opened = false;
+        return;
+      }
       const handle = this._handle;
       let firstError = null;
       try {
@@ -289,6 +368,7 @@ export class TSDBWAL {
       try {
         await handle.close();
         this._handle = null;
+        this._opened = false;
       } catch (error) {
         firstError ??= error;
       }
@@ -502,6 +582,7 @@ export class TSDB {
       maxHeadSamples: options.maxHeadSamples ?? options.maxSamples ?? options.sampleLimit ?? DEFAULT_MAX_HEAD_SAMPLES,
       retentionMs: options.retentionMs ?? Number.POSITIVE_INFINITY,
       lookbackMs: options.lookbackMs ?? DEFAULT_LOOKBACK_MS,
+      maxWalFileSize: options.maxWalFileSize ?? DEFAULT_MAX_WAL_FILE_BYTES,
       syncOnWrite: options.syncOnWrite ?? true,
       retentionTiers: options.retentionTiers ?? [],
     };
@@ -510,6 +591,7 @@ export class TSDB {
     nonNegativeInteger(this.options.maxHeadSamples, 'maxHeadSamples', true);
     duration(this.options.retentionMs, 'retentionMs');
     nonNegativeInteger(this.options.lookbackMs, 'lookbackMs');
+    nonNegativeInteger(this.options.maxWalFileSize, 'maxWalFileSize', true);
     if (typeof this.options.syncOnWrite !== 'boolean') throw new TypeError('syncOnWrite must be boolean');
     if (!Array.isArray(this.options.retentionTiers)) throw new TypeError('retentionTiers must be an array');
     for (const tier of this.options.retentionTiers) {
@@ -527,7 +609,10 @@ export class TSDB {
     this.blocks = [];
     /** @type {Tombstone[]} */
     this._tombstones = [];
-    this._wal = new TSDBWAL(join(directory, 'head.wal'), { syncOnWrite: this.options.syncOnWrite });
+    this._wal = new TSDBWAL(join(directory, 'head.wal'), {
+      syncOnWrite: this.options.syncOnWrite,
+      maxFileSize: this.options.maxWalFileSize,
+    });
     this._queue = Promise.resolve();
     this._closed = true;
   }
@@ -605,11 +690,42 @@ export class TSDB {
     }
     await this._wal.open();
     for (const record of this._wal.records) {
-      if (record.type !== 'append') continue;
+      if (record.type !== 'append') throw new RangeError('unsupported TSDB WAL record type');
       this.head._apply(normalizeHeadSample(record));
     }
+    this._migrateTombstoneKeys();
     this.head._wal = this._wal;
     this._closed = false;
+  }
+
+  _migrateTombstoneKeys() {
+    if (this._tombstones.length === 0) return;
+    const aliases = new Map();
+    const add = (labels) => {
+      const legacy = legacySeriesKey(labels);
+      const canonical = canonicalSeriesKey(labels);
+      let keys = aliases.get(legacy);
+      if (keys === undefined) {
+        keys = new Set();
+        aliases.set(legacy, keys);
+      }
+      keys.add(canonical);
+    };
+    for (const block of this.blocks) {
+      for (const series of block._series.values()) add(series.labels);
+    }
+    for (const series of this.head._series.values()) add(series.labels);
+    const migrated = [];
+    const seen = new Set();
+    for (const tombstone of this._tombstones) {
+      for (const key of aliases.get(tombstone.key) ?? [tombstone.key]) {
+        const identity = JSON.stringify([key, tombstone.startTs, tombstone.endTs]);
+        if (seen.has(identity)) continue;
+        seen.add(identity);
+        migrated.push({ key, startTs: tombstone.startTs, endTs: tombstone.endTs });
+      }
+    }
+    this._tombstones = migrated;
   }
 
   _requireOpen() {
@@ -996,8 +1112,9 @@ export class TSDB {
         fs.rm(block.directory, { recursive: true, force: true })
       )));
       const removed = new Set(expired.filter((_block, index) => removals[index].status === 'fulfilled'));
-      this.blocks = this.blocks.filter((block) => !removed.has(block));
       const failed = removals.find((result) => result.status === 'rejected');
+      if (failed === undefined && removed.size > 0) await syncDirectory(this.directory);
+      this.blocks = this.blocks.filter((block) => !removed.has(block));
       if (failed !== undefined) throw failed.reason;
       return expired.map((block) => block.id);
     });
@@ -1033,11 +1150,15 @@ export class TSDB {
           safeInteger(bucketStart, 'downsample bucket timestamp');
           let bucket = buckets.get(bucketStart);
           if (bucket === undefined) {
-            bucket = { count: 0, sum: 0, min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY };
+            bucket = { count: 0, sum: 0, mean: 0, min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY };
             buckets.set(bucketStart, bucket);
           }
           bucket.count += 1;
           bucket.sum += sample.value;
+          const difference = sample.value - bucket.mean;
+          bucket.mean = Number.isFinite(difference)
+            ? bucket.mean + difference / bucket.count
+            : bucket.mean * ((bucket.count - 1) / bucket.count) + sample.value / bucket.count;
           bucket.min = Math.min(bucket.min, sample.value);
           bucket.max = Math.max(bucket.max, sample.value);
         }
@@ -1045,7 +1166,7 @@ export class TSDB {
           const samples = Array.from(buckets, ([timestamp, bucket]) => ({
             timestamp,
             value: aggregation === 'count' ? bucket.count
-              : aggregation === 'avg' ? bucket.sum / bucket.count
+              : aggregation === 'avg' ? (Number.isFinite(bucket.sum) ? bucket.sum / bucket.count : bucket.mean)
                 : bucket[aggregation],
           })).sort((left, right) => left.timestamp - right.timestamp);
           if (samples.length > 0) {

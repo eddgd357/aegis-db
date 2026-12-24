@@ -16,6 +16,7 @@ import { PromQLExecutor } from '../query/promql-executor.mjs';
 import { QueryOptimizer, explainPlan } from '../query/optimizer.mjs';
 import { parse } from '../query/sql-parser.mjs';
 import { TSDB } from '../tsdb/tsdb.mjs';
+import { verifyAuditFileDetailed } from '../security/rbac.mjs';
 
 const FORMATS = new Set(['json', 'table', 'csv']);
 const HELP = [
@@ -32,7 +33,7 @@ const HELP = [
   ['.explain <sql>', 'Print logical and physical SQL plan trees'],
   ['.promql <expr> [start] [end] [step]', 'Run an instant or range PromQL query'],
   ['.inspect-sst <path>', 'Inspect an SSTable and verify every block CRC'],
-  ['.inspect-wal <path>', 'Recover WAL records and report torn writes'],
+  ['.inspect-wal <path> | .verify-audit <path>', 'Recover WAL records or verify an audit hash chain'],
   ['.quit / .exit', 'Leave the CLI'],
 ];
 const USAGE = `Usage: node src/cli/aegis-cli.mjs [--data <dir>] [--exec <command>] [--format json|table|csv]
@@ -200,6 +201,7 @@ function csvValue(value) {
   else if (value instanceof Date) text = value.toISOString();
   else if (typeof value === 'object') text = JSON.stringify(jsonValue(value));
   else text = String(value);
+  text = quoteValue(text);
   return /[",\r\n]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
@@ -207,14 +209,15 @@ function csvValue(value) {
 export function formatTable(columns, values) {
   if (!Array.isArray(columns) || !Array.isArray(values)) throw new TypeError('Table columns and values must be arrays');
   const rows = values.map((row) => columns.map((_, index) => textValue(row[index])));
+  const headings = columns.map((column) => quoteValue(String(column)));
   const widths = columns.map((column, index) => {
-    let width = [...String(column)].length;
+    let width = [...headings[index]].length;
     for (const row of rows) width = Math.max(width, [...row[index]].length);
     return width;
   });
   const border = `+${widths.map((width) => '-'.repeat(width + 2)).join('+')}+`;
   const render = (row) => `| ${row.map((value, index) => `${value}${' '.repeat(widths[index] - [...value].length)}`).join(' | ')} |`;
-  return [border, render(columns.map(String)), border, ...rows.map(render), border].join('\n');
+  return [border, render(headings), border, ...rows.map(render), border].join('\n');
 }
 
 /** @param {string[]} columns @param {unknown[][]} values @returns {string} */
@@ -547,6 +550,20 @@ async function dispatchDotCommand(ctx, line) {
         : `Torn/corrupted write: ${diagnostics.reason} at offset ${diagnostics.corruptedOffset}; dropped fragments: ${diagnostics.droppedFragments}; valid bytes: ${diagnostics.validOffset}`;
       const text = `WAL: ${path}\nRecovered records: ${diagnostics.recoveredRecords}\nFile size: ${diagnostics.fileSize} bytes\n${status}`;
       return { data, columns: ['property', 'value'], values: rows, text };
+    }
+    case '.verify-audit': {
+      checkArity(tokens, 1, 1, '.verify-audit <path>');
+      const path = resolve(tokens[0]);
+      const report = await verifyAuditFileDetailed(path);
+      if (!report.valid) throw new CliError(`Audit verification failed: ${report.message}`);
+      const data = {
+        path,
+        valid: true,
+        entries: report.entries,
+        headHash: report.headHash,
+      };
+      const text = `Audit: ${path}\nHash chain: OK (${report.entries} entries)\nHead hash: ${report.headHash}`;
+      return { data, columns: ['property', 'value'], values: Object.entries(data), text };
     }
     case '.quit':
     case '.exit': {

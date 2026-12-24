@@ -487,17 +487,17 @@ export class CDCLog {
 
   /** @param {CDCKey} key @param {any} value @param {Record<string, any>} [options] */
   put(key, value, options = {}) {
-    return this._insert({ ...options, type: PUT, key, value }).event;
+    return this.append(PUT, key, value, options);
   }
 
   /** @param {CDCKey} key @param {Record<string, any>} [options] */
   delete(key, options = {}) {
-    return this._insert({ ...options, type: DELETE, key }).event;
+    return this.append(DELETE, key, undefined, options);
   }
 
   /** @param {string | number} transactionId @param {Record<string, any>} [options] */
   commitTransaction(transactionId, options = {}) {
-    return this._insert({ ...options, type: TX_COMMIT, transactionId }).event;
+    return this.append(TX_COMMIT, transactionId, options);
   }
 
   txCommit(transactionId, options = {}) { return this.commitTransaction(transactionId, options); }

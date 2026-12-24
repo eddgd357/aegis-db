@@ -52,6 +52,28 @@ export function stableStringify(value) {
   return `{${Object.keys(object).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(object[key])}`).join(',')}}`;
 }
 
+/** @param {Map<NodeId, RaftNode>} nodes @param {Set<NodeId>} running @param {Set<NodeId>|null} [eligible=null] */
+function selectLeader(nodes, running, eligible = null) {
+  let selected = null;
+  let selectedKey = null;
+  for (const node of nodes.values()) {
+    if (!running.has(node.id) || node.role !== LEADER || (eligible !== null && !eligible.has(node.id))) continue;
+    if (selected === null) {
+      selected = node;
+      selectedKey = stableStringify(node.id);
+      continue;
+    }
+    if (node.currentTerm < selected.currentTerm) continue;
+    let candidateKey = null;
+    if (node.currentTerm > selected.currentTerm
+      || (candidateKey = stableStringify(node.id)).localeCompare(selectedKey) < 0) {
+      selected = node;
+      selectedKey = candidateKey ?? stableStringify(node.id);
+    }
+  }
+  return selected;
+}
+
 /** A deterministic Mulberry32 pseudo-random number generator. */
 export class Mulberry32 {
   /** @param {number} [seed] */
@@ -764,10 +786,8 @@ export class RaftSimulator {
     const deadline = this.time + (options.timeoutMs ?? 5000);
     const eligible = options.nodeIds ? new Set(options.nodeIds) : null;
     while (true) {
-      const leaders = [...this.nodes.values()]
-        .filter((node) => this.running.has(node.id) && node.role === LEADER && (!eligible || eligible.has(node.id)))
-        .sort((a, b) => b.currentTerm - a.currentTerm || stableStringify(a.id).localeCompare(stableStringify(b.id)));
-      if (leaders.length > 0) return leaders[0];
+      const leader = selectLeader(this.nodes, this.running, eligible);
+      if (leader !== null) return leader;
       if (this.time >= deadline || this.queue.nextTime === null) {
         throw new RangeError(`No leader elected by virtual time ${deadline}`);
       }
@@ -776,9 +796,7 @@ export class RaftSimulator {
   }
 
   getLeader() {
-    return [...this.nodes.values()]
-      .filter((node) => this.running.has(node.id) && node.role === LEADER)
-      .sort((a, b) => b.currentTerm - a.currentTerm || stableStringify(a.id).localeCompare(stableStringify(b.id)))[0] ?? null;
+    return selectLeader(this.nodes, this.running);
   }
 
   /**

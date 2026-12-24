@@ -413,8 +413,13 @@ export const decodeRunLength = rleDecode;
  * @returns {Uint8Array}
  */
 export function deltaEncode(values) {
-  const input = materialize(values, 'delta values').map((value) => validateValue(value, 'int32'));
-  if (input.some((value) => value === null)) throw new TypeError('delta encoding does not accept null values');
+  const input = materialize(values, 'delta values');
+  let hasNull = false;
+  for (let index = 0; index < input.length; index += 1) {
+    input[index] = validateValue(input[index], 'int32');
+    if (input[index] === null) hasNull = true;
+  }
+  if (hasNull) throw new TypeError('delta encoding does not accept null values');
   if (input.length === 0) {
     const empty = new Uint8Array(DELTA_HEADER_SIZE);
     empty.set(DELTA_MAGIC, 0);
@@ -605,11 +610,11 @@ function binaryDictionaryEncode(values, type) {
   const count = new Uint8Array(5);
   viewAt(count).setUint32(0, dictionary.length, true);
   count[4] = width;
-  return concatenate([
-    count,
-    ...dictionary.map((value) => encodeScalar(value, type)),
-    bitPack(indices, width),
-  ]);
+  const chunks = new Array(dictionary.length + 2);
+  chunks[0] = count;
+  for (let index = 0; index < dictionary.length; index += 1) chunks[index + 1] = encodeScalar(dictionary[index], type);
+  chunks[dictionary.length + 1] = bitPack(indices, width);
+  return concatenate(chunks);
 }
 
 /** @param {Uint8Array} bytes @param {number} count @param {ColumnType} type @returns {any[]} */

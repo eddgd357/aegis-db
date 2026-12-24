@@ -31,7 +31,7 @@ jobs:
         run: npm test
 
       - name: Verify crash endurance (5 hard-kill cycles)
-        run: node benchmarks/crash-endurance.mjs --cycles 5 --ops-per-cycle 300 --concurrency 8
+        run: node benchmarks/crash-endurance.mjs --cycles 5 --ops-per-cycle 5000 --concurrency 12 --kill-min-ms 60 --kill-max-ms 160 --worker-loop --min-hard-kills 5
 
       - name: Verify one-click launcher self-test (TLS + Auth)
         run: node aegis-start.mjs --self-test --tls --auth --port 0 --data-dir "${{ runner.temp }}/aegis-selftest"

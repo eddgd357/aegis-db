@@ -7,6 +7,8 @@ import { GraphStoreError } from './graph-store.mjs';
 /** @typedef {Map<string, Vertex | Edge>} Bindings */
 
 const MAX_QUERY_DEPTH = 200;
+const NUMBER_PATTERN = /(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/y;
+const IDENTIFIER_PATTERN = /[$_\p{L}][$_\p{L}\p{N}]*/uy;
 
 /** @param {any} root */
 function assertQueryDepth(root) {
@@ -98,7 +100,8 @@ function lex(query) {
     }
     if (/\d/u.test(character) || (character === '.' && /\d/u.test(query[index + 1]))) {
       const start = index;
-      const match = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/u.exec(query.slice(index));
+      NUMBER_PATTERN.lastIndex = index;
+      const match = NUMBER_PATTERN.exec(query);
       const raw = match[0];
       index += raw.length;
       const value = Number(raw);
@@ -108,13 +111,15 @@ function lex(query) {
     }
     if (character === '$') {
       const start = index++;
-      const match = /^[$_\p{L}][$_\p{L}\p{N}]*/u.exec(query.slice(index));
+      IDENTIFIER_PATTERN.lastIndex = index;
+      const match = IDENTIFIER_PATTERN.exec(query);
       if (match === null) throw new SyntaxError(`Expected parameter name at ${start}`);
       tokens.push({ type: 'parameter', value: match[0], position: start });
       index += match[0].length;
       continue;
     }
-    const identifier = /^[$_\p{L}][$_\p{L}\p{N}]*/u.exec(query.slice(index));
+    IDENTIFIER_PATTERN.lastIndex = index;
+    const identifier = IDENTIFIER_PATTERN.exec(query);
     if (identifier !== null && /[\p{L}_]/u.test(character)) {
       tokens.push({ type: 'identifier', value: identifier[0], position: index });
       index += identifier[0].length;
@@ -762,7 +767,9 @@ export function executePattern(graph, query, parameters = {}) {
   let states = [{ bindings: new Map(), usedEdges: new Set() }];
   for (const path of ast.patterns) {
     const next = [];
-    for (const state of states) next.push(...matchPath(graph, path, state.bindings, state.usedEdges));
+    for (const state of states) {
+      for (const match of matchPath(graph, path, state.bindings, state.usedEdges)) next.push(match);
+    }
     states = next;
     if (states.length === 0) break;
   }

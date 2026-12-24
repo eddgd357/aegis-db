@@ -218,18 +218,22 @@ function polygonRings(polygon) {
   });
 }
 
+/** @param {GeoPoint} point @param {Array<Array<{ lon: number, lat: number }>>} rings */
+function pointInNormalizedPolygon(point, rings) {
+  if (!pointInRing(point, rings[0])) return false;
+  for (let index = 1; index < rings.length; index += 1) {
+    if (pointInRing(point, rings[index])) return false;
+  }
+  return true;
+}
+
 /**
  * Ray-casting point containment. Outer-ring boundaries are included; holes and
  * hole boundaries are excluded. GeoJSON polygons and simple rings are accepted.
  * @param {GeoPoint} point @param {any} polygon
  */
 export function pointInPolygon(point, polygon) {
-  const rings = polygonRings(polygon);
-  if (!pointInRing(point, rings[0])) return false;
-  for (let index = 1; index < rings.length; index += 1) {
-    if (pointInRing(point, rings[index])) return false;
-  }
-  return true;
+  return pointInNormalizedPolygon(point, polygonRings(polygon));
 }
 
 /** @param {{ lon: number, lat: number }} a @param {{ lon: number, lat: number }} b
@@ -274,7 +278,7 @@ function rectanglePolygonIntersects(box, rings) {
     { lon: box.minLon, lat: box.minLat }, { lon: box.minLon, lat: box.maxLat },
     { lon: box.maxLon, lat: box.minLat }, { lon: box.maxLon, lat: box.maxLat },
   ];
-  if (corners.some((point) => pointInPolygon(point, rings))) return true;
+  if (corners.some((point) => pointInNormalizedPolygon(point, rings))) return true;
   const rectangleEdges = [
     [corners[0], corners[1]], [corners[1], corners[3]],
     [corners[3], corners[2]], [corners[2], corners[0]],
@@ -294,18 +298,21 @@ function rectanglePolygonIntersects(box, rings) {
   return false;
 }
 
-/** @param {GeoBBox | number[]} box @param {any} polygon */
-export function bboxIntersectsPolygon(box, polygon) {
-  const bounds = normalizeBBox(box);
-  const rings = polygonRings(polygon);
+/** @param {GeoBBox} bounds @param {Array<Array<{ lon: number, lat: number }>>} rings */
+function normalizedBBoxIntersectsPolygon(bounds, rings) {
   return longitudeIntervals(bounds).some(([minLon, maxLon]) => rectanglePolygonIntersects(
     { minLat: bounds.minLat, minLon, maxLat: bounds.maxLat, maxLon }, rings,
   ));
 }
 
-/** @param {any} polygon @returns {GeoBBox} */
-function polygonBBox(polygon) {
-  const ring = polygonRings(polygon)[0];
+/** @param {GeoBBox | number[]} box @param {any} polygon */
+export function bboxIntersectsPolygon(box, polygon) {
+  return normalizedBBoxIntersectsPolygon(normalizeBBox(box), polygonRings(polygon));
+}
+
+/** @param {Array<Array<{ lon: number, lat: number }>>} rings @returns {GeoBBox} */
+function normalizedPolygonBBox(rings) {
+  const ring = rings[0];
   const unwrapped = unwrapRing(ring);
   const minLon = Math.min(...unwrapped.map((point) => point.lon));
   const maxLon = Math.max(...unwrapped.map((point) => point.lon));
@@ -682,8 +689,8 @@ export class RTree {
   /** @param {any} polygon @returns {any[]} */
   polygonSearch(polygon) {
     const rings = polygonRings(polygon);
-    const bounds = polygonBBox(polygon);
-    return this._searchEntries(bounds, (entry) => bboxIntersectsPolygon(entry.bbox, rings))
+    const bounds = normalizedPolygonBBox(rings);
+    return this._searchEntries(bounds, (entry) => normalizedBBoxIntersectsPolygon(entry.bbox, rings))
       .map((entry) => entry.value);
   }
 

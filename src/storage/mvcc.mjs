@@ -138,8 +138,8 @@ export class Snapshot {
     if (this._refs === Number.MAX_SAFE_INTEGER) {
       throw new RangeError('Snapshot reference count overflow');
     }
-    this._refs += 1;
     this._registry._retain(this.sequence);
+    this._refs += 1;
     return this;
   }
 
@@ -207,8 +207,8 @@ export class SnapshotRegistry {
       throw new RangeError('Cannot create a snapshot above the current sequence');
     }
     const snapshot = new Snapshot(this, sequence);
-    this._snapshots.add(snapshot);
     this._retain(sequence);
+    this._snapshots.add(snapshot);
     return snapshot;
   }
 
@@ -738,10 +738,10 @@ export class Transaction {
   constructor(manager, id, options) {
     this.manager = manager;
     this.id = id;
-    this.snapshot = manager.snapshots.createSnapshot();
-    this.snapshotSeq = this.snapshot.sequence;
     this.isolation = normalizeIsolation(options.isolation ?? manager.isolation);
     this.mode = normalizeMode(options.mode ?? options.concurrency ?? manager.mode);
+    this.snapshot = manager.snapshots.createSnapshot();
+    this.snapshotSeq = this.snapshot.sequence;
     this.state = 'active';
     this.commitSeq = null;
     this.writeBatch = new WriteBatch();
@@ -1053,6 +1053,9 @@ export class TransactionManager {
   beginTransaction(options = {}) {
     assertOptions(options, 'transaction options');
     if (this._closing) throw new Error('TransactionManager is closed');
+    if (!Number.isSafeInteger(this._nextTransactionId)) {
+      throw new RangeError('Transaction identifier space is exhausted');
+    }
     const id = this._nextTransactionId;
     this._nextTransactionId += 1;
     const tx = new Transaction(this, id, options);

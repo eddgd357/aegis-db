@@ -143,6 +143,8 @@ export class RESPParser {
     this._buffer = EMPTY_BUFFER;
     this._offset = 0;
     this._end = 0;
+    this._lineStart = -1;
+    this._lineOffset = 0;
   }
 
   get bufferedBytes() {
@@ -153,6 +155,8 @@ export class RESPParser {
     this._buffer = EMPTY_BUFFER;
     this._offset = 0;
     this._end = 0;
+    this._lineStart = -1;
+    this._lineOffset = 0;
   }
 
   /** @param {string | Uint8Array} chunk @returns {unknown[]} */
@@ -171,6 +175,7 @@ export class RESPParser {
     if (this._offset === this._end) {
       this._offset = 0;
       this._end = 0;
+      this._lineStart = -1;
       if (incoming.length > this._buffer.length) {
         const doubled = this._buffer.length === 0 ? 64 : this._buffer.length * 2;
         this._buffer = Buffer.allocUnsafe(Math.max(incoming.length, Math.min(this.maxBufferLength, doubled)));
@@ -180,17 +185,18 @@ export class RESPParser {
     } else if (incoming.length > 0) {
       const unread = this._end - this._offset;
       const required = unread + incoming.length;
-      if (required > this._buffer.length) {
-        const doubled = this._buffer.length === 0 ? 64 : this._buffer.length * 2;
-        const expanded = Buffer.allocUnsafe(Math.max(required, Math.min(this.maxBufferLength, doubled)));
-        this._buffer.copy(expanded, 0, this._offset, this._end);
-        this._buffer = expanded;
+      if (incoming.length > this._buffer.length - this._end) {
+        if (required > this._buffer.length) {
+          const doubled = this._buffer.length === 0 ? 64 : this._buffer.length * 2;
+          const expanded = Buffer.allocUnsafe(Math.max(required, Math.min(this.maxBufferLength, doubled)));
+          this._buffer.copy(expanded, 0, this._offset, this._end);
+          this._buffer = expanded;
+        } else {
+          this._buffer.copyWithin(0, this._offset, this._end);
+        }
         this._offset = 0;
         this._end = unread;
-      } else if (this._offset > 0) {
-        this._buffer.copyWithin(0, this._offset, this._end);
-        this._offset = 0;
-        this._end = unread;
+        this._lineStart = -1;
       }
       incoming.copy(this._buffer, this._end);
       this._end += incoming.length;
@@ -210,10 +216,12 @@ export class RESPParser {
     if (this._offset === this._end) {
       this._offset = 0;
       this._end = 0;
+      this._lineStart = -1;
     } else if (this._offset > 65536) {
       this._buffer.copyWithin(0, this._offset, this._end);
       this._end -= this._offset;
       this._offset = 0;
+      this._lineStart = -1;
     }
     return values;
   }
@@ -234,18 +242,22 @@ export class RESPParser {
     let end = -1;
     const buffer = this._buffer;
     const limit = this._end - 1;
-    for (let index = start; index < limit; index += 1) {
+    const scanStart = this._lineStart === start ? this._lineOffset : start;
+    for (let index = scanStart; index < limit; index += 1) {
       if (buffer[index] === 13 && buffer[index + 1] === 10) {
         end = index;
         break;
       }
     }
     if (end === -1) {
+      this._lineStart = start;
+      this._lineOffset = Math.max(start, limit);
       if (this._end - start > this.maxLineLength) {
         this._fail('Line length limit exceeded');
       }
       return null;
     }
+    this._lineStart = -1;
     if (end - start > this.maxLineLength) {
       this._fail('Line length limit exceeded');
     }
@@ -457,27 +469,26 @@ function encodeValue(value, protocol) {
     return output;
   }
   if (Array.isArray(value)) {
-    return Buffer.concat([
-      Buffer.from(`*${value.length}\r\n`),
-      ...value.map((entry) => encodeValue(entry, protocol)),
-    ]);
+    const parts = [Buffer.from(`*${value.length}\r\n`)];
+    for (const entry of value) parts.push(encodeValue(entry, protocol));
+    return Buffer.concat(parts);
   }
   if (value instanceof Set) {
     const entries = [...value];
-    return Buffer.concat([
-      Buffer.from(`${protocol === 3 ? '~' : '*'}${entries.length}\r\n`),
-      ...entries.map((entry) => encodeValue(entry, protocol)),
-    ]);
+    const parts = [Buffer.from(`${protocol === 3 ? '~' : '*'}${entries.length}\r\n`)];
+    for (const entry of entries) parts.push(encodeValue(entry, protocol));
+    return Buffer.concat(parts);
   }
   if (value instanceof Map) {
     const entries = [...value];
     if (protocol === 2) {
       return encodeValue(entries.flat(), 2);
     }
-    return Buffer.concat([
-      Buffer.from(`%${entries.length}\r\n`),
-      ...entries.flatMap(([key, entry]) => [encodeValue(key, protocol), encodeValue(entry, protocol)]),
-    ]);
+    const parts = [Buffer.from(`%${entries.length}\r\n`)];
+    for (const [key, entry] of entries) {
+      parts.push(encodeValue(key, protocol), encodeValue(entry, protocol));
+    }
+    return Buffer.concat(parts);
   }
   if (typeof value === 'object') {
     return encodeValue(new Map(Object.entries(value)), protocol);
@@ -501,15 +512,14 @@ export function encodeCommand(args) {
   if (!Array.isArray(args)) {
     throw new TypeError('Command arguments must be an array');
   }
-  return Buffer.concat([
-    Buffer.from(`*${args.length}\r\n`),
-    ...args.map((arg) => {
-      if (typeof arg !== 'string' && !(arg instanceof Uint8Array)) {
-        throw new TypeError('Command arguments must be strings or binary values');
-      }
-      return encodeValue(arg, 2);
-    }),
-  ]);
+  const parts = [Buffer.from(`*${args.length}\r\n`)];
+  for (const arg of args) {
+    if (typeof arg !== 'string' && !(arg instanceof Uint8Array)) {
+      throw new TypeError('Command arguments must be strings or binary values');
+    }
+    parts.push(encodeValue(arg, 2));
+  }
+  return Buffer.concat(parts);
 }
 
 export class RESPEncoder {

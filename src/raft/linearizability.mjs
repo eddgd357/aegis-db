@@ -123,15 +123,22 @@ function normalizeHistory(history, includeIncomplete, includeRejected) {
 
 /** @param {CompletedOperation[]} operations */
 function precedenceMasks(operations) {
-  return operations.map((operation) => {
-    let mask = 0n;
-    for (let index = 0; index < operations.length; index += 1) {
-      const other = operations[index];
-      if (other.opId !== operation.opId && other.completeTime <= operation.invokeTime) {
-        mask |= 1n << BigInt(index);
-      }
+  const bits = operations.map((_, index) => 1n << BigInt(index));
+  const completed = operations.map((operation, index) => ({
+    completeTime: operation.completeTime,
+    bit: bits[index],
+  })).sort((left, right) => left.completeTime - right.completeTime);
+  const prefixes = [0n];
+  for (const operation of completed) prefixes.push(prefixes.at(-1) | operation.bit);
+  return operations.map((operation, index) => {
+    let low = 0;
+    let high = completed.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (completed[middle].completeTime <= operation.invokeTime) low = middle + 1;
+      else high = middle;
     }
-    return mask;
+    return prefixes[low] & ~bits[index];
   });
 }
 

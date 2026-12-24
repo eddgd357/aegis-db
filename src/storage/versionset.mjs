@@ -180,11 +180,18 @@ export class Version {
   /** @returns {Promise<void>} */
   async _closeReaders() {
     if (this._readers.size === 0) return;
-    const pending = [...this._readers.values()];
-    this._readers.clear();
-    const results = await Promise.allSettled(
-      pending.map((entry) => entry.then((reader) => reader.close())),
-    );
+    const pending = [...this._readers];
+    const results = await Promise.allSettled(pending.map(async ([fileNumber, opening]) => {
+      let reader;
+      try {
+        reader = await opening;
+      } catch (error) {
+        if (this._readers.get(fileNumber) === opening) this._readers.delete(fileNumber);
+        throw error;
+      }
+      await reader.close();
+      if (this._readers.get(fileNumber) === opening) this._readers.delete(fileNumber);
+    }));
     const failure = results.find((result) => result.status === 'rejected');
     if (failure !== undefined) throw failure.reason;
   }
@@ -402,11 +409,13 @@ export class VersionSet {
   /** @param {ReturnType<typeof emptyState>} state */
   _makeVersion(state) {
     const version = new Version(state, this.directory, (released) => {
-      this._liveVersions.delete(released);
       const closing = released._closeReaders();
       this._pendingReaderCloses.add(closing);
       const clear = () => this._pendingReaderCloses.delete(closing);
-      closing.then(clear, clear);
+      closing.then(() => {
+        clear();
+        if (released.refCount === 0) this._liveVersions.delete(released);
+      }, clear);
     });
     this._liveVersions.add(version);
     return version;
@@ -570,10 +579,17 @@ export class VersionSet {
 
   async close() {
     await this._queue;
+    const pending = [...this._pendingReaderCloses];
+    const versions = [...this._liveVersions];
     const results = await Promise.allSettled([
-      ...this._pendingReaderCloses,
-      ...[...this._liveVersions].map((version) => version._closeReaders()),
+      ...pending,
+      ...versions.map((version) => version._closeReaders()),
     ]);
+    for (let index = 0; index < versions.length; index += 1) {
+      if (results[pending.length + index].status === 'fulfilled' && versions[index].refCount === 0) {
+        this._liveVersions.delete(versions[index]);
+      }
+    }
     let firstError = results.find((result) => result.status === 'rejected')?.reason ?? null;
     try {
       await this.manifest.close();

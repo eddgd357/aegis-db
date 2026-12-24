@@ -54,6 +54,8 @@ Measure with the intended key sizes, value sizes, snapshot lifetimes, and read/w
 |---|---:|---|
 | `writeBufferSize` (`maxMemTableSize`) | 4 MiB | Approximate active-MemTable threshold. Larger values reduce L0 flush frequency but increase heap use and WAL replay work. |
 | `maxWalSize` (`maxWalFileSize`) | 64 MiB | Rotates the active WAL after the threshold. Rotation also freezes the MemTable. `Infinity` disables size-driven rotation. |
+| `maxWalRecordSize` | 64 MiB | Rejects oversized logical records before writing and applies the same ceiling during recovery. |
+| `maxWalReadFileSize` | At least 256 MiB | Bounds descriptor-based WAL recovery reads; the derived default also accommodates the rotation threshold and one framed maximum-size record. |
 | `blockCacheSize` (`cacheSize`) | 8 MiB | LRU capacity for decoded, uncompressed SSTable blocks. Increase for read-heavy working sets; watch RSS and eviction rates. |
 | `syncOnWrite` | `false` | `true` fsyncs each LSM WAL append batch before publication; lower throughput, stronger machine-crash durability. |
 | `closeFlush` (`flushOnClose`) | `true` | Flush pending tables during close. With `false`, close syncs the WAL and recovery replays it next time. |
@@ -61,6 +63,8 @@ Measure with the intended key sizes, value sizes, snapshot lifetimes, and read/w
 | `backgroundCompactionIntervalMs` | 200 ms | Set 0, `backgroundCompaction:false`, or `autoCompaction:false` to disable periodic compaction. |
 
 The MemTable threshold is based on SkipList's approximate retained byte accounting, not an exact heap measurement. `store.stats().memory` separates active and immutable estimates. `store.stats().wal.recovery` records damaged suffixes found during replay.
+
+With `syncOnWrite:true` and `groupCommit:true`, concurrent writes can share one WAL fsync. A write or group-sync failure rejects every caller in that group and truncates the WAL back to its original prefix; retry the complete application operations rather than assuming any member committed. If directory-lock release fails during close, the store retains its handle and lock ownership. Retry `store.close()` before reopening the directory instead of deleting `LOCK` manually.
 
 ### Compaction and SSTables
 
@@ -123,7 +127,7 @@ const checkpoint = await store.checkpoint('./backups/lsm-2026-12-21');
 console.log(checkpoint.sequence, checkpoint.files);
 ```
 
-The CLI equivalent is `.checkpoint ./backups/lsm-2026-12-21`. `CHECKPOINT` is written and fsynced through a temporary file, renamed, and followed by a directory sync. Copy the completed checkpoint to independent storage for protection against disk failure.
+The CLI equivalent is `.checkpoint ./backups/lsm-2026-12-21`. `CHECKPOINT` is written and fsynced through a temporary file, renamed, and followed by a directory sync. A failed checkpoint removes copied files and `.tmp` staging files from the destination, leaving that same empty destination available for an exact retry. Copy the completed checkpoint to independent storage for protection against disk failure.
 
 ### Unified-engine checkpoints
 
@@ -159,7 +163,7 @@ await restoredTSDB.close();
 await restoredLSM.close();
 ```
 
-Supply the same `key`, `keyId`, or an equivalent `EnvelopeCrypto` instance to verification and restore when encryption is enabled. `verifyBackup()` authenticates the manifest and every archived payload before replay. `restoreBackup()` can target the full backup or any incremental and returns the ordered `chain`, `lsmDir`, and `tsdbDir`; the restored files are independent of the source. `pruneBackups(root, retainFull)` retains the newest full chains and every incremental belonging to them.
+Supply the same `key`, `keyId`, or an equivalent `EnvelopeCrypto` instance to verification and restore when encryption is enabled. A crypto facade backed by a `KeyRing` may rotate its active key between full and incremental captures; retain every referenced historical version so the verifier can decrypt each manifest's recorded `keyId`. An incomplete ring fails authentication before restore publication and leaves no destination or staging artifacts. `verifyBackup()` authenticates the manifest and every archived payload before replay. `restoreBackup()` can target the full backup or any incremental and returns the ordered `chain`, `lsmDir`, and `tsdbDir`; the restored files are independent of the source. `pruneBackups(root, retainFull)` retains the newest full chains and every incremental belonging to them.
 
 Creation and restore publish through a sibling `.backup-tmp` staging directory. Failures remove staging and leave the requested destination absent; a nonempty live destination is never replaced. Keep the entire parent directory structure because incremental manifests resolve their parent by relative directory name. Copy verified archives to independent storage for disk-failure protection.
 
@@ -306,7 +310,7 @@ During incident response, inspect `/api/v1/stats` for `backgroundError`, flush/c
 
 ```sh
 npm test
-node --test tests/evo-integration-cycle-12.test.mjs
+node --test tests/evo-integration-cycle-17.test.mjs
 node --test tests/docs.test.mjs
 node benchmarks/run-all.mjs --quick --output-dir ./tmp/benchmark-results
 node benchmarks/run-all.mjs --full --output-dir ./tmp/benchmark-results-full

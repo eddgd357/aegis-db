@@ -39,17 +39,11 @@ export function toFloat32Array(input) {
   return output;
 }
 
-/** @param {VectorInput} left @param {VectorInput} right @returns {[Float32Array, Float32Array]} */
-function matchingVectors(left, right) {
+/** @param {VectorInput} left @param {VectorInput} right @returns {number} */
+export function dotProduct(left, right) {
   const a = toFloat32Array(left);
   const b = toFloat32Array(right);
   if (a.length !== b.length) throw new RangeError('Vector dimensions must match');
-  return [a, b];
-}
-
-/** @param {VectorInput} left @param {VectorInput} right @returns {number} */
-export function dotProduct(left, right) {
-  const [a, b] = matchingVectors(left, right);
   let result = 0;
   for (let index = 0; index < a.length; index += 1) result += a[index] * b[index];
   return result;
@@ -57,25 +51,33 @@ export function dotProduct(left, right) {
 
 /** @param {VectorInput} left @param {VectorInput} right @returns {number} */
 export function dotProductDistance(left, right) {
-  const [a, b] = matchingVectors(left, right);
+  const a = toFloat32Array(left);
+  const b = toFloat32Array(right);
+  if (a.length !== b.length) throw new RangeError('Vector dimensions must match');
   return dotProductDistanceFloat32(a, b);
 }
 
 /** @param {VectorInput} left @param {VectorInput} right @returns {number} */
 export function squaredL2Distance(left, right) {
-  const [a, b] = matchingVectors(left, right);
+  const a = toFloat32Array(left);
+  const b = toFloat32Array(right);
+  if (a.length !== b.length) throw new RangeError('Vector dimensions must match');
   return squaredL2DistanceFloat32(a, b);
 }
 
 /** @param {VectorInput} left @param {VectorInput} right @returns {number} */
 export function euclideanDistance(left, right) {
-  const [a, b] = matchingVectors(left, right);
+  const a = toFloat32Array(left);
+  const b = toFloat32Array(right);
+  if (a.length !== b.length) throw new RangeError('Vector dimensions must match');
   return euclideanDistanceFloat32(a, b);
 }
 
 /** @param {VectorInput} left @param {VectorInput} right @returns {number} */
 export function cosineDistance(left, right) {
-  const [a, b] = matchingVectors(left, right);
+  const a = toFloat32Array(left);
+  const b = toFloat32Array(right);
+  if (a.length !== b.length) throw new RangeError('Vector dimensions must match');
   return cosineDistanceFloat32(a, b);
 }
 

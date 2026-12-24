@@ -550,3 +550,318 @@ Fixed asynchronous HTTP governance completion in `src/server/http-server.mjs`. A
 Fixed same-turn game shutdown in `examples/game-backend/game-service.mjs`. Social work queued immediately before `close()` previously re-entered the transaction guard after the service had been marked closed and failed with `SERVICE_CLOSED`. Already-queued social commits and their rollback path may now drain during close; new public operations remain rejected.
 
 Verification: `node --test tests/evo-integration-cycle-12.test.mjs tests/docs.test.mjs` passed 18/18 tests and `npm test` passed 953/953 tests with zero failures, cancellation, or skips and exit code 0. The benchmark suite used temporary `--output-dir` destinations; `benchmarks/REPORT.md` and `benchmarks/results/` were unchanged, and `git status` contained no generated temporary artifacts.
+
+
+## 2026-12-24 — Evolution v2: Documentation and showcase synchronization
+
+Audited the README, architecture, API reference, internals, recent evolution entries, vector benchmark, and offline showcase against the implementation. The source inventory is 97 `.mjs` modules across 18 directories: 61 top-level modules and 36 internal SQL optimizer/executor and TSDB compression modules. Updated the high-level guides and API feature index for SQL CTEs/window functions, OpenAPI 3.1, persistent RESP Streams, versioned key rotation and DEK rewrapping, positional BM25 phrases/safe highlights, deterministic HNSW-versus-exact vector benchmarking, and the IoT telemetry and semantic-notes examples.
+
+Expanded `docs/INTERNALS.md` with CTE materialization, window peer/frame execution, OpenAPI discovery, Stream ID persistence, key rotation, phrase positions/highlight escaping, vector methodology, and example recovery flows. Expanded `docs/showcase.html` with the complete checked-in nine-scenario vector matrix, bilingual feature summaries, source/test totals, copyable benchmark and example commands, and keyboard-accessible tabs. The page retains one inline style block, one inline script, and zero external assets or runtime loads.
+
+Added 12 regressions in `tests/docs-showcase.test.mjs`. They derive module counts from the filesystem, require consistent verified totals and feature coverage, check API/internals sections and links, compare every vector throughput/latency/snapshot result with `benchmarks/VECTOR_REPORT.md`, reject external assets and personal paths/secrets, validate bilingual/tab/copy structure, and execute language, clipboard, tab, and keyboard behavior using a mocked DOM with Node.js `vm`.
+
+Verification: `node --test tests/docs.test.mjs tests/docs-showcase.test.mjs` passed 25/25 tests and `npm test` passed 1092/1092 tests with zero failures, cancellation, or skips and exit code 0.
+
+
+## 2026-12-24 — Cycle 13: Deep review and performance pass
+
+Reviewed the largest protocol, storage, search, and analytics modules alongside prior evolution entries and `benchmarks/REPORT.md`. Ran the quick benchmark before and after the pass and implemented three focused allocation and algorithmic improvements without changing public results, parser limits, scoring, or serialized state.
+
+- `RESPParser` restarted every incomplete line scan at the line's first byte and compacted unread input on every append after a parsed prefix, even when tail capacity was available. Line scans now resume at the first unexamined byte, and appends use tail capacity before compaction or growth. Byte-fragmented inline commands no longer require quadratic line scanning; buffer limits, backtracking for incomplete values, and protocol errors remain unchanged.
+- BM25 phrase evaluation built a `Set` for every noninitial term in every candidate document and materialized a separate score map. Sorted position cursors now advance monotonically through the existing posting arrays, reuse one occurrence map for scores, and avoid per-position-set allocation while preserving stopword gaps, repeated terms, frequencies, document frequency, and ranking.
+- `zScoreAnomalies()` allocated a sliced entry array and a mapped value array for every window. One reusable baseline array now receives values in their original chronological order before the same mean and population-variance calculations, eliminating per-window allocation without changing floating-point operation order. Windows larger than the input still return an empty result without allocating.
+
+Targeted timings are medians of seven alternating runs on Node.js v24.18.0/Windows-x64. Each row measures ten byte-fragmented 4 KiB inline commands, twenty three-term phrase queries over 1,000 documents, or 3,000 samples with 100-value z-score windows.
+
+| Profile | Before (ms) | After (ms) | Delta |
+|---|---:|---:|---:|
+| Fragmented inline RESP line scanning | 34.963 | 1.882 | -94.6% |
+| BM25 phrase position matching | 4.444 | 2.813 | -36.7% |
+| Z-score window analysis | 4.337 | 2.576 | -40.6% |
+
+The architectural insight is to retain monotonic progress and reusable storage at existing ownership boundaries. A partial wire line has a stable scan cursor, posting positions are already ordered, and chronological window values can be consumed from scratch storage without introducing rolling arithmetic that would alter exact results.
+
+The final quick run preserved deterministic operation counts, compression ratio, and Raft virtual-time results. YCSB E changed from 18,832.746 to 18,679.369 ops/sec and P99 from 0.328 to 0.323 ms; TSDB ingest changed from 60,615.627 to 50,056.052 samples/sec in these short runs, while other wall timings varied in both directions. The checked-in benchmark report was left unchanged.
+
+Added `tests/evo-perf-cycle-13.test.mjs` with four tests covering RESP2/RESP3 whole-buffer equivalence under fixed and randomized fragmentation, inline commands, reset/error recovery, 149 randomized phrase-score differentials with repeated/gapped terms, exact z-score results across seven window sizes and extreme finite values, tuple/object ownership, oversized windows, and deterministic microbenchmark diagnostics. The focused suite passed 4/4 tests and the existing RESP/BM25/analytics suites passed 55/55 tests.
+
+Verification: `node --test tests/docs.test.mjs tests/evo-perf-cycle-13.test.mjs` passed 17/17 tests, and final `npm test` passed 1096/1096 tests with zero failures, cancellation, or skips and exit code 0.
+
+
+## 2026-12-24 — Cycle 13: Security & reliability audit
+
+Reviewed every module in `src/storage/` and `src/btree/` against the earlier storage audits. The review covered descriptor-bounded WAL reads, atomic group commits, crash recovery after partial I/O, rotation failures, Windows truncation semantics, SSTable allocation limits, allocator metadata rollback, close/sync failure retries, directory-lock ownership, reference-count overflow, and free-list integrity. Added 16 focused regressions in `tests/evo-audit-cycle-13.test.mjs`.
+
+- `WALReader` now reads through one descriptor with a dynamically grown buffer capped at `maxFileSize + 1`, closing the stat/read race that could allocate an oversized replacement or growing file. `WALWriter` uses positioned read/write descriptors so rollback works on Windows. `appendBatch()` truncates and syncs back to its original offset after a write or group-sync failure, preventing rejected LSM group commits from reappearing as a durable prefix after reopen; rollback failure remains fail-closed with an `AggregateError`. Failed rotation now reopens the old segment and preserves subsequent appends.
+- LSM exposes matching `maxWalRecordSize` and `maxWalReadFileSize` policies, rejects oversized records before writing, and derives a default recovery-file ceiling that accommodates its rotation threshold and one framed maximum-size record. Directory-lock close errors retain the handle and LOCK ownership, and store close can retry failed resource cleanup.
+- `PageFile.allocatePage()` restores `nextPageId`/`freeHead` and rewrites the original free-list page after an allocation-write failure. Page close no longer discards a handle after metadata or sync failure, and B+Tree close retries incomplete pool/page-file shutdown instead of returning a permanently cached rejection.
+- Manifest and Version reader cleanup retain only failed close targets for retry. Released Versions remain registered until their readers close successfully, so a failed asynchronous cleanup can still be retried by `VersionSet.close()` and cannot lose track of an open reader. SSTable stored-block handles are capped before allocation at 64 MiB plus the block trailer, closing the remaining compressed-input allocation gap. MemTable ID import and Snapshot reference overflow now leave counters and ownership unchanged.
+
+Verification: `node --test tests/evo-audit-cycle-13.test.mjs` passed 16/16 tests with exit code 0. `node --test tests/evo-audit-cycle-13.test.mjs tests/docs.test.mjs` passed 29/29 tests. The focused Cycle 13, original audit, Cycle 9, B+Tree, compaction, LSM, MVCC, and documentation run passed 115/115 tests with zero failures or open-handle hangs. Final `npm test` passed 1112/1112 tests with zero failures, cancellation, skips, or open-handle hangs and exit code 0.
+
+
+## 2026-12-24 — Cycle 13: Documentation sync and integration polish
+
+Reaudited the README, architecture, API reference, operations handbook, whitepaper, source/example exports, recent evolution entries, and checked-in benchmark measurements. The 97-module inventory and exported API documentation remain synchronized. Updated the verified totals and focused commands, and clarified atomic group-commit rollback, descriptor-bounded WAL recovery, record/read limits, and retryable directory-lock release. The checked-in benchmark tables were retained.
+
+Added five end-to-end regressions in `tests/evo-integration-cycle-13.test.mjs`: concurrent HTTP group-commit failures reject both requests without ghost LSM/CDC state and an auxiliary checkpoint failure cleans staging before retry; partial three-protocol startup closes earlier listeners and leaves the engine usable; unified close stops protocols and components before a retryable directory-lock failure and persistent reopen; IoT HTTP ingestion errors propagate while ordered close drains queued samples; and semantic-notes persistence errors propagate while close drains queued LSM/BM25/HNSW mutations. Every scenario checks for leftover `.tmp`, `.checkpoint-tmp`, and `.backup-tmp` artifacts. Aligned the existing Cycle 6 live-protocol RPC request deadline with its retry and test budgets so full-suite scheduling delays do not cause false timeout failures.
+
+Verification: `node --test tests/evo-integration-cycle-13.test.mjs tests/docs.test.mjs tests/docs-showcase.test.mjs` passed 30/30 tests and `npm test` passed 1117/1117 tests with zero failures, cancellation, or skips and exit code 0. The benchmark suite used temporary `--output-dir` destinations; `benchmarks/REPORT.md` and `benchmarks/results/` were unchanged, and `git status` contained no generated temporary artifacts.
+
+
+## 2026-12-24 — Cycle 14: Cross-engine differential chaos
+
+Added `tests/evo-chaos-cycle-14.test.mjs`, a five-test deterministic campaign using seed `203958`. It coordinates live RPC, RESP, HTTP, SQL, TSDB, B+Tree, CDC, and auxiliary-index writes with component checkpoint barriers; injects pre-append, post-append, and post-delete CDC outbox ambiguity before exact LSM/B+Tree replay and reopen; races independent incremental-backup publications with compaction and concurrent readers; applies randomized mixed-ID hybrid mutations with exact post-filter reciprocal-rank fusion, columnar scans, checkpoint, and reopen; and retries a committed Raft operation with a conflicting payload after a leader crash before verifying safety, linearizability, snapshots, and unified materialization.
+
+Fixed checkpoint capture races in `src/engine/aegis-engine.mjs` and `src/btree/btree.mjs`. TSDB previously completed `flush()` before copying its directory outside the ingestion queue, and B+Tree similarly copied its file after `flush()` outside the mutation queue. A write admitted in either gap could enter a checkpoint after that component's capture barrier. TSDB flush, WAL sync, and directory copy now run in one queued operation. The new `BPlusTree.checkpoint(destination)` flushes metadata and dirty pages and copies the file in the same mutation queue, and the unified engine uses it for built-in trees. Later writes remain available after capture without leaking into that generation. The Cycle 11 watermark test now pauses the queued internal flush used by the capture contract instead of waiting on the bypassed public wrapper. `docs/API_REFERENCE.md` documents the queued checkpoint contract.
+
+Verification: `node --test tests/evo-chaos-cycle-14.test.mjs tests/btree.test.mjs tests/unified-engine.test.mjs tests/docs.test.mjs` passed 32/32 tests with zero failures, cancellation, or skips and exit code 0. Final `npm test` passed 1122/1122 tests with zero failures, cancellation, or skips and exit code 0. The benchmark suite used temporary output directories; `benchmarks/REPORT.md` and `benchmarks/results/` were unchanged.
+
+
+## 2026-12-24 — Cycle 14: Deep review and performance pass
+
+Reviewed the newest HNSW, geospatial, graph, CDC, hybrid-query, and Raft linearizability modules alongside prior evolution entries and `benchmarks/REPORT.md`. Ran the quick benchmark before and after the pass with temporary output directories and implemented three focused allocation and algorithmic improvements without changing public result shapes, graph snapshots, validation boundaries, or linearization order.
+
+- New-ID `HNSWIndex.upsert()` previously converted and copied the vector and validated/cloned metadata before delegating to `add()`, which repeated both operations. New insertions now delegate directly with the caller's input, so the existing `add()` boundary performs exactly one stored copy and one metadata clone. Existing-ID replacement, tombstone restoration, deterministic graph construction, error atomicity, and returned-value isolation are unchanged.
+- R-tree polygon queries reparsed every normalized ring for each candidate and again for each rectangle-corner containment check. Normalized rings now flow through bounding-box construction, point containment, and rectangle intersection without revalidation or coordinate remapping. GeoJSON, closed rings, holes, concavity, boundaries, poles, and antimeridian crossing retain their exact results.
+- Linearizability precedence masks compared every operation with every other operation. Completion-sorted prefix masks and binary-search invocation boundaries now produce the same masks with O(n log n) timestamp comparisons, preserving simultaneous-completion ties, zero-duration operations, self-exclusion, backtracking order, partitioning, and expansion-budget behavior.
+
+Targeted timings are medians of seven runs on Node.js v24.18.0/Windows-x64. Each row measures 600 new 20-dimensional HNSW upserts, four 24-sided polygon searches over 1,600 boxes, or 180 sequential counter operations. Legacy references retain the duplicate upsert preprocessing, repeated polygon normalization, and pairwise precedence construction.
+
+| Profile | Before (ms) | After (ms) | Delta |
+|---|---:|---:|---:|
+| New HNSW upserts | 40.114 | 39.017 | -2.7% |
+| R-tree polygon searches | 4.700 | 1.502 | -68.0% |
+| Linearizability precedence/search | 1.153 | 0.986 | -14.5% |
+
+The architectural insight is to carry established internal representations through the entire operation. The insertion path already owns vector/metadata validation, normalized polygon rings are safe to reuse for all candidates, and completion ordering turns real-time predecessor discovery into prefix membership rather than repeated all-pairs inspection.
+
+The final quick run preserved deterministic operation counts, Gorilla's 8.487 bytes/sample and 1.885 ratio, and Raft's 104.167 virtual commits/sec in both networks. YCSB E changed from 19,076.324 to 19,017.553 ops/sec and P99 from 0.435 to 0.284 ms; TSDB ingest changed from 49,143.194 to 64,758.757 samples/sec in these short runs, while other wall timings varied in both directions. Existing benchmark report files were left untouched.
+
+Added `tests/evo-perf-cycle-14.test.mjs` with four tests covering legacy-identical HNSW snapshot bytes across inserts, replacements, and tombstone restoration, failed-mutation atomicity and ownership, 5,440 directed/random box-polygon differentials plus hole/dateline point containment, 260 randomized exact linearization comparisons plus zero-duration and counter histories, and deterministic microbenchmark diagnostics. The Cycle 14 suite plus existing geometry/vector/Raft suites passed 53/53 tests.
+
+Verification: `node --test tests/docs.test.mjs` passed 13/13 tests after synchronizing the API reference and the whitepaper's checked-in measurements. The Cycle 14 suite passed 4/4 tests with exit code 0.
+
+
+## 2026-12-24 — Cycle 14: Security & reliability audit
+
+Reviewed every module in `src/tsdb/` and `src/columnar/` against the earlier compression, prototype-safety, lifecycle, and retention audits. Covered hostile encoded counts and non-canonical payloads, exact bigint bounds, structural label identities, durable WAL batches, prototype-named predicates, numeric extremes, compaction adjacency, retention cutoff boundaries, and descriptor cleanup. Added 21 focused regressions in `tests/evo-audit-cycle-14.test.mjs`.
+
+- Timestamp, float, Simple8b, and Gorilla decoding now share a 16,777,216-value ceiling that is also enforced by encoders. Gorilla rejects an excessive header count before checksumming or copying its input; Simple8b rejects hidden run payloads and partial final words, and varints reject overlong non-canonical forms. Gorilla range filtering compares signed-64-bit bounds exactly instead of rounding them to numbers.
+- Canonical series keys quote structural label-name characters so distinct label sets cannot collide, including after persistent-block reopen. Reopen migrates legacy colliding tombstone keys to every matching collision-free identity. Persistent blocks reject non-finite decoded values, and regex safety covers both numeric and named backreferences.
+- TSDB WAL records must serialize to objects. Recovery and appends enforce a configurable 256 MiB default file ceiling, and partial writes or sync failures roll back to the original length before rejection. Rollback failure poisons later appends until reset. Opens share the lifecycle queue, failed recovery can be retried, and reset retains truncating handles after sync or close failures so no descriptor is lost.
+- Column predicate dispatch uses own-property-safe operator maps, mismatched Bloom probe types conservatively read pages, `NOT IN` pruning retains NaN rows, and metadata is capped at 64 MiB before payload allocation.
+- Means, streaming quantiles, moving averages, and downsample averages remain finite across opposite or repeated float64 extremes. Retention directory-sync failures retain retryable in-memory state, while fully successful retention operations sync removals before publication. Extreme-timestamp regressions cover strict retention cutoffs, compaction across an overflowing adjacency threshold, and out-of-order window endpoints.
+
+Verification: `node --test tests/evo-audit-cycle-14.test.mjs` passed 21/21 tests with exit code 0. The focused audit/TSDB/compression/analytics/columnar run passed 125/125 tests. `node --test tests/docs.test.mjs tests/docs-showcase.test.mjs` passed 25/25 tests after synchronizing the API and verified totals. Final `npm test` passed 1147/1147 tests with zero failures, cancellation, skips, or open-handle hangs and exit code 0. No benchmark inputs or checked-in benchmark results were changed.
+
+
+## 2026-12-24 — Cycle 14: Documentation sync and integration polish
+
+Reaudited the README, architecture, API reference, operations handbook, whitepaper, source/example exports, recent evolution entries, and checked-in benchmark measurements. The 97-module inventory and exported API documentation remain synchronized. Updated the verified totals and focused commands, retained the checked-in benchmark tables, and added the Cycle 14 integration coverage to the API feature index.
+
+Added five end-to-end regressions in `tests/evo-integration-cycle-14.test.mjs`: partial TSDB WAL writes propagate through HTTP ingestion and roll back before exact retry and reopen; collision-free structural series identities survive targeted tombstones, compaction, coordinated checkpoint, and PromQL reopen; B+Tree checkpoint capture failures clean staging before a retry preserves LSM, TSDB, and NaN-aware columnar reads; engine shutdown stops ingress and drains queued TSDB ingestion before a retryable WAL close error while still closing other components; and a failed incremental restore removes staging before an exact independent retry. Every scenario checks for leftover `.tmp`, `.checkpoint-tmp`, and `.backup-tmp` artifacts.
+
+Verification: `node --test tests/evo-integration-cycle-14.test.mjs tests/docs.test.mjs tests/docs-showcase.test.mjs` passed 30/30 tests and `npm test` passed 1152/1152 tests with zero failures, cancellation, or skips and exit code 0. Benchmark verification used a temporary `--output-dir` destination; `benchmarks/REPORT.md` and `benchmarks/results/` were unchanged, and `git status` contained no generated temporary artifacts.
+
+
+## 2026-12-24 — Cycle 15: Cross-engine differential chaos
+
+Added `tests/evo-chaos-cycle-15.test.mjs`, a four-test deterministic campaign using seed `204055`. It injects post-commit RPC, RESP, and HTTP response failures and reconciles their durable state through SQL, PromQL, B+Tree, CDC, WAL rotation, block-cache eviction, compaction, and reopen; interrupts manifest publication during compaction before checking full and incremental backup generations and restored query equivalence; interrupts auxiliary-index persistence and rebuilds BM25, HNSW, Graph, and RTree state from authoritative LSM records before exact hybrid-query and columnar differentials; and materializes a fault-injected Raft simulation through CDC with a partially applied replica write before unacknowledged retry, compaction, and reopen. The scenarios also verify concurrent readers, old column-file generations during atomic replacement, Raft safety and linearizability, idempotent consumer offsets, independent restores, and temporary-artifact cleanup.
+
+The campaign exposed no new source defect. Its initial failures were corrected in the test oracle by separating RESP's typed records from raw RPC/HTTP keys, preserving serialized document IDs, and decoding CDC's UTF-8 payload representation. No `src/` changes were required. Updated `docs/API_REFERENCE.md` and the synchronized verification totals for the added coverage.
+
+Verification: `node --test tests/evo-chaos-cycle-15.test.mjs tests/docs.test.mjs` passed 17/17 tests and `npm test` passed 1156/1156 tests with zero failures, cancellation, or skips and exit code 0.
+
+
+## 2026-12-24 — Cycle 15: Deep review and performance pass
+
+Reviewed the largest protocol, storage, security, and graph modules alongside all prior evolution entries and `benchmarks/REPORT.md`. Ran the quick benchmark before and after the pass with isolated output directories and implemented three focused tokenization, allocation, and memory-reuse improvements without changing public results, validation boundaries, authorization scope intersections, or graph iteration order.
+
+- The graph-pattern lexer sliced the remaining query for every numeric, parameter, and identifier token. Position-bound sticky regular expressions now match directly at the current offset, avoiding a suffix-string allocation per token while preserving token positions, Unicode identifiers, numeric grammar, string escapes, and parser depth limits.
+- Scoped `RBAC.authorize()` constructed a merged grant object for every assignment scope that reached the scope-intersection check. Permission checks and role/assignment key scopes are now evaluated directly, with no temporary objects or repeated permission matching. Role deletion also uses the existing assignment-map key instead of allocating an assignment array.
+- `pageRank()` allocated and initialized a new next-rank map on every iteration, then copied every entry back into the current map. Two maps now alternate roles after each iteration, preserving the exact floating-point operation order, convergence checks, and returned vertex order with no per-iteration replacement map or final copy.
+
+Targeted timings are medians of seven runs on Node.js v24.18.0/Windows-x64. Each row measures 100 parses of a 140-relationship pattern, 1,000 scoped RBAC denials over 12 roles with 32 grants each, or 35 PageRank iterations over 700 vertices and 2,100 edges. The RBAC and PageRank legacy references retain the original merged-grant and allocating-map implementations.
+
+| Profile | Before (ms) | After (ms) | Delta |
+|---|---:|---:|---:|
+| Long graph-pattern parsing | 27.564 | 23.299 | -15.5% |
+| Scoped RBAC authorization | 25.799 | 21.627 | -16.2% |
+| PageRank iteration buffers | 3.415 | 2.295 | -32.8% |
+
+The architectural insight is to consume existing positions and ownership boundaries directly. A lexer offset already identifies the token start, a role grant and assignment scope already represent the complete authorization intersection, and the previous current-rank map becomes the next iteration's reusable output storage after the values are swapped.
+
+The final quick run preserved deterministic operation counts, Gorilla's 8.487 bytes/sample and 1.885 ratio, and Raft's 104.167 virtual commits/sec in both networks. YCSB E changed from 19,711.425 to 18,974.612 ops/sec and P99 from 0.415 to 0.371 ms; TSDB ingest changed from 46,634.201 to 39,530.981 samples/sec in these short runs, while other wall timings varied in both directions. Checked-in benchmark reports and results were left unchanged.
+
+Added `tests/evo-perf-cycle-15.test.mjs` with four tests covering 200 directed/randomized pattern variants, Unicode and numeric boundaries, exact lexical failures and depth limits, 600 scoped RBAC differentials plus lifecycle behavior, 100 randomized mixed-ID graphs under four PageRank configurations with exact rank/order comparisons and ownership checks, and deterministic microbenchmark diagnostics. Updated `docs/API_REFERENCE.md` with the internal behavior contracts.
+
+Verification: `node --test tests/evo-perf-cycle-15.test.mjs tests/graph.test.mjs tests/security.test.mjs` passed 45/45 tests. `node --test tests/docs.test.mjs tests/evo-perf-cycle-15.test.mjs` passed 17/17 tests, and final `npm test` passed 1160/1160 tests with zero failures, cancellation, or skips and exit code 0. Benchmark verification used isolated output directories; checked-in benchmark reports and results were unchanged.
+
+
+## 2026-12-24 — Cycle 15: Security & reliability audit
+
+Reviewed every module in `src/query/`, `src/search/`, and `src/graph/` against the original audit and the Cycle 7/11 hardening. Covered direct AST execution, parser and evaluator recursion, large result fan-out, exact bigint ownership, selection boundaries, PromQL evaluation complexity, graph cycles, and existing persistence/error cleanup. Added six focused regressions in `tests/evo-audit-cycle-15.test.mjs`.
+
+- BM25 direct AST execution now applies the same 200-level depth guard as parsed queries and detects cycles while allowing shared subtrees. Previously `_searchAst()` recursively evaluated unvalidated objects, and its depth walker itself could loop on a cycle.
+- Graph-pattern paths, PromQL `topk`/`bottomk`, SQL set operations, and top-level/window ORDER BY lists now append results iteratively instead of expanding arrays into function arguments. Directed 130,000-match graph, PromQL, and SQL parser cases complete without call-stack/argument-limit failures.
+- PromQL range and subquery execution now shares a configurable `maxEvaluationPoints` budget (default 11,000) across outer and nested evaluation, including read-only matrix context clones. Invalid limits use `PromQLExecutionError`; per-query overrides support intentionally larger bounded workloads.
+- `ColumnBatch` uses ordinary arrays for bigints outside the signed-64-bit range instead of silently truncating them through `BigInt64Array`, while retaining typed storage for in-range values. Batch lengths and selection entries are validated before uint32 conversion, rejecting fractional, negative, wrapped, and out-of-range indices.
+
+Verification: `node --test tests/evo-audit-cycle-15.test.mjs` passed 6/6 tests with exit code 0. The focused new, Cycle 7/11, SQL, PromQL, graph, BM25, and documentation run passed 133/133 tests. Final `npm test` passed 1166/1166 tests with zero failures, cancellation, or skips and exit code 0. Checked-in benchmark reports and results were unchanged.
+
+
+## 2026-12-24 — Cycle 15: Documentation sync and integration polish
+
+Reaudited the README, architecture, API reference, operations handbook, whitepaper, recent evolution entries, source/example exports, and checked-in benchmark measurements. The 97-module inventory and exported API documentation remain synchronized, and the existing benchmark tables were retained without regeneration. Updated the verified totals and focused commands, documented mixed-generation encrypted-backup recovery with retained key versions, and added the Cycle 15 integration suite to the API feature index.
+
+Added five end-to-end regressions in `tests/evo-integration-cycle-15.test.mjs`: HTTP CTE/window queries and bounded PromQL failures recover through a coordinated checkpoint; RESP Stream errors, binary fields, deletions, and last IDs survive an independent checkpoint reopen; a rotated `EnvelopeCrypto` ring verifies and restores full/incremental IoT backups written under different active keys while an incomplete ring fails without staging artifacts; semantic-notes incremental restore rebuilds CRUD state and BM25/HNSW hybrid indexes independently; and game incremental restore preserves atomic trades, social mirrors, telemetry, and idempotent replay. Every scenario checks recursively for leftover `.tmp`, `.checkpoint-tmp`, and `.backup-tmp` artifacts.
+
+Verification: `node --test tests/evo-integration-cycle-15.test.mjs` passed 5/5 tests with exit code 0. `node --test tests/evo-integration-cycle-15.test.mjs tests/docs.test.mjs tests/docs-showcase.test.mjs` passed 30/30 tests, and `npm test` passed 1171/1171 tests with zero failures, cancellation, or skips and exit code 0. Benchmark verification used temporary `--output-dir` destinations; `benchmarks/REPORT.md` and `benchmarks/results/` were unchanged, and `git status` contained no generated temporary artifacts.
+
+
+## 2026-12-24 — Cycle 16: Deep review and performance pass
+
+Reviewed the largest Raft, PromQL, columnar, storage, and protocol modules alongside all prior evolution entries and `benchmarks/REPORT.md`. Ran the quick benchmark before and after the pass with isolated output directories and implemented four focused allocation and algorithmic improvements without changing public exports, result shapes, ordering, validation errors, or binary encodings.
+
+- `RaftSimulator.getLeader()` and immediate `waitForLeader()` lookups allocated a filtered leader array, sorted every candidate, and repeatedly stringified IDs in the comparator. A single scan now retains the highest-term, lowest-stable-ID leader while ignoring stopped and ineligible nodes exactly as before.
+- PromQL range-result and top-k/bottom-k sorts recanonicalized complete label sets in every comparison. Range entries now retain the canonical key already used for accumulation, and top-k candidates compute one key each before sorting. NaN, infinities, signed zero, duplicate values, Unicode labels, and stable tie ordering retain their exact behavior.
+- `ColumnFileReader.readRowGroup()` allocated a mapped name/value entry array and passed it through `Object.fromEntries()` for every row. Row-group reads and scan projections now share direct row construction with explicit own-property handling for `__proto__`, preserving ordinary object prototypes, duplicate columns, values, and projection order.
+- Binary dictionary encoding expanded every encoded value into `concatenate()` arguments, while delta encoding allocated a mapped validation array and scanned it again for nulls. Dictionary chunks now use a pre-sized array filled iteratively, and delta validation normalizes the materialized input in place while retaining validation-before-null-rejection error ordering and identical bytes.
+
+Targeted timings are medians of seven runs on Node.js v24.18.0/Windows-x64. Legacy references retain the original sorting, entry-array, canonicalization, and argument-spreading implementations.
+
+| Profile | Before (ms) | After (ms) | Delta |
+|---|---:|---:|---:|
+| 250 leader selections over 256 nodes | 19.690 | 0.954 | -95.2% |
+| 50 top-k sorts over 1,200 samples | 183.512 | 43.325 | -76.4% |
+| 40 matrix formats over 1,200 series | 208.107 | 25.685 | -87.7% |
+| 20 materializations of 6,000 eight-column rows | 42.905 | 10.388 | -75.8% |
+| 20 dictionary encodes of 5,000 unique strings | 70.871 | 67.820 | -4.3% |
+
+The architectural insight is to reuse canonical identity and ownership boundaries instead of recreating transient representations. Existing series-map keys are sort keys, leader selection needs only one current winner, decoded columns can populate rows directly, and a chunk sequence need not become an argument list. Validation can likewise retain its error precedence without a second normalized array.
+
+The final quick run preserved deterministic operation counts, Gorilla's 8.487 bytes/sample and 1.885 ratio, and Raft's 104.167 virtual commits/sec in both networks. YCSB E changed from 20,306.218 to 19,409.938 ops/sec and P99 from 0.360 to 0.453 ms; TSDB ingest changed from 49,731.914 to 40,107.790 samples/sec in these short runs, while other wall timings varied in both directions. Checked-in benchmark reports and results were left unchanged.
+
+Added `tests/evo-perf-cycle-16.test.mjs` with five tests covering 250 randomized mixed-ID leader layouts plus a real election, 120 randomized PromQL top-k/bottom-k/range differentials with exact special-value ties and ownership, multi-group prototype-safe row-group/scan projections and duplicate columns, byte-exact dictionary fixtures for every type, 100 randomized delta round trips with validation precedence, a 300,000-value dictionary, and deterministic microbenchmark diagnostics. Updated `docs/API_REFERENCE.md` with the internal behavior contracts.
+
+Verification: the focused Cycle 16, Raft, query/PromQL, columnar, and documentation run passed 106/106 tests. `node --test tests/docs.test.mjs` passed 13/13 tests, and final `npm test` passed 1179/1179 tests with zero failures, cancellation, or skips and exit code 0. Benchmark verification used isolated output directories; `benchmarks/REPORT.md` and `benchmarks/results/` were unchanged.
+
+
+## 2026-12-24 — Cycle 16: Security & reliability audit
+
+Reviewed every module in `src/server/`, `src/rpc/`, `src/security/`, and `src/cli/` against the original audit and the Cycle 8/12 protocol hardening. Covered authentication edge cases and timing-safe credential ownership, large wire results, malformed and interrupted request bodies, quota reservation atomicity, terminal output, configuration validation, and listener/timer/shutdown cleanup. Added nine focused regressions in `tests/evo-audit-cycle-16.test.mjs`.
+
+- RESP array/set/map and command encoding, plus RPC batch encoding, previously spread every encoded chunk into an array literal. Inputs above the engine's argument limit failed during response serialization. All five paths now append chunks iteratively and retain their existing bytes and decoded values through 140,000-element cases.
+- RESP `AUTH username password` and `HELLO ... AUTH` treated any three-segment password as an already-issued token, making valid dotted passwords unusable. Username/password authentication now always invokes the password verifier; single-argument token authentication is unchanged. The `HELLO` arity ceiling now admits its parser's supported `AUTH username password` and `SETNAME name` options together, and AUTH consumes all three of its arguments instead of reparsing the password as another option.
+- RBAC password hashing and envelope scrypt retained caller-owned `Uint8Array` views across asynchronous work. Binary passwords, key material, and salts are now snapshotted before scrypt starts, preventing later caller mutation from changing the derived result.
+- `Governance.checkRequest()` consumed QPS quota before rate admission but did not return that reservation on rejection or an injected limiter failure. Synchronous checks now roll back quota after either outcome, matching the existing asynchronous `admit()` contract.
+- CLI CSV cells and table headings still emitted terminal control sequences after table cells were hardened in Cycle 12. Both output formats now escape C0/C1 controls in headings and cells while preserving CSV quotes and table widths.
+- HTTP body reads could remain pending when a request emitted `close` without `aborted`, `error`, or `end`. Close now rejects with `REQUEST_ABORTED`, resumes the request, and removes all body listeners. HTTP shutdown tracks accepted handlers and drains them after stopping ingress and sockets, so an acknowledged close cannot leave a storage mutation running against components subsequently closed by its owner.
+- TLS `requestCert` and `rejectUnauthorized` accepted truthy/falsy coercion, silently enabling client-certificate requirements or disabling verification on invalid configuration. Both now require actual booleans. HTTP CORS header values are validated at construction instead of failing inside a request callback.
+
+Verification: `node --test tests/evo-audit-cycle-16.test.mjs tests/docs.test.mjs` passed 22/22 tests with exit code 0. The focused new, prior-audit, security, RPC, RESP, HTTP, governance, CLI, and key-rotation run passed 187/187 tests. `node --test tests/docs.test.mjs tests/docs-showcase.test.mjs tests/evo-audit-cycle-16.test.mjs` passed 34/34 tests with zero failures, cancellation, or skips.
+
+
+## 2026-12-24 — Cycle 16: Documentation sync and integration polish
+
+Reaudited the README, architecture, API reference, operations handbook, whitepaper, recent evolution entries, source/example exports, and checked-in benchmark measurements. The 97-module inventory and exported API documentation remain synchronized. Updated the verified totals and focused commands, retained the checked-in benchmark tables without regeneration, and added the Cycle 16 integration suite to the API feature index.
+
+Added six end-to-end regressions in `tests/evo-integration-cycle-16.test.mjs`: live RESP and RPC transports preserve oversized collection values above the argument-spread limit; dotted-password RESP AUTH and complete HELLO options share persistent state with authenticated HTTP and RPC; synchronous HTTP governance rejection and failure paths roll back QPS reservations before exact retry and checkpoint reopen; interrupted HTTP bodies reject without ghost writes or close hangs; unified shutdown drains accepted HTTP storage work before closing TSDB and LSM components; and invalid TLS configuration rolls back partial protocol startup while leaving the engine usable. Every persistent scenario checks recursively for leftover `.tmp`, `.checkpoint-tmp`, and `.backup-tmp` artifacts.
+
+Full-suite verification exposed a shutdown hang when a request closed during asynchronous governance admission before body listeners were installed. `src/server/http-server.mjs` now rejects a destroyed, incomplete request immediately in `_readBody()`, allowing the accepted handler and graceful shutdown to finish. Completed request bodies retain their existing behavior. The existing Cycle 12 asynchronous-disconnect integration suite passes 5/5 tests after the fix.
+
+Verification: `node --test tests/evo-integration-cycle-16.test.mjs` passed 6/6 tests with exit code 0. `node --test tests/evo-integration-cycle-16.test.mjs tests/docs.test.mjs tests/docs-showcase.test.mjs` passed 31/31 tests, and `npm test` passed 1194/1194 tests with zero failures, cancellation, or skips and exit code 0. Checked-in benchmark reports and results were retained without regeneration.
+
+
+## 2026-12-24 — Cycle 17: Cross-engine differential chaos
+
+Added `tests/evo-chaos-cycle-17.test.mjs`, a three-test deterministic campaign using seed `204249`. The suite drives caller-owned key/value/vector/metadata mutations through LSM, B+Tree, CDC, TSDB, SQL, PromQL, BM25, HNSW, Graph, RTree, hybrid-query, and columnar models before persistence and reopen; pauses an HTTP SQL scan while RPC, RESP, HTTP, SQL, and TSDB mutations race WAL rotation, cache eviction, compaction, full backup, restore, and reopen; and closes a Raft-backed CDC source after replica LSM, B+Tree, and TSDB application but before consumer acknowledgement, then verifies idempotent replay and independent restored replicas.
+
+The campaign exposed no new source defect. Two test-oracle corrections accounted for CDC's JSON normalization of signed zero and TSDB's automatic `__name__` label. No `src/` changes were required. Updated `docs/API_REFERENCE.md` and the synchronized verification totals for the added coverage.
+
+Verification: `node --test tests/evo-chaos-cycle-17.test.mjs` passed 3/3 tests with exit code 0. `node --test tests/evo-chaos-cycle-17.test.mjs tests/docs.test.mjs tests/docs-showcase.test.mjs` passed 28/28 tests, and `npm test` passed 1197/1197 tests with zero failures, cancellation, or skips and exit code 0.
+
+
+## 2026-12-24 — Cycle 17: Deep review and performance pass
+
+Reviewed the largest storage, protocol, Raft, search, and vector modules alongside all prior evolution entries and `benchmarks/REPORT.md`. Ran the quick benchmark before and after the pass, redirected the final reports to an isolated output directory, and implemented four focused algorithmic and allocation improvements without changing public exports, checksums, hash placement, stemming results, distance arithmetic, or validation order.
+
+- CRC32 and CRC32C processed every byte through one table lookup. Four precomputed slicing tables now consume each complete little-endian four-byte word with four lookups, followed by the original recurrence for the zero-to-three-byte tail. Seeded hashes, incremental hashing, unaligned Uint8Array views, Unicode strings, and exact checksum bytes are unchanged.
+- `ConsistentHashRing.addNode()` rehashed and sorted every existing virtual point, while `removeNode()` rebuilt the complete ring. Additions now hash only the new node's points and merge two sorted sequences; removals filter the departing node's key. Hash failure during an addition also leaves membership and points unchanged. Deterministic hash/key/replica ties and preference lists match full rebuilds exactly.
+- `porterStem()` allocated three suffix/replacement tables for every word, including words with no matching suffix. Those immutable tables now live at module scope and are shared by all stemming calls, retaining suffix priority and every Porter transformation.
+- Public vector distance wrappers created a two-element array for each converted operand pair. Local operands and direct dimension checks now feed the same Float32 kernels without that temporary array, preserving left-to-right conversion errors and re-entrant array-like behavior.
+
+Targeted timings are medians of seven runs on Node.js v24.18.0/Windows-x64. Legacy references retain the byte-wise CRC, full ring rebuild, per-call suffix tables, and pair-array implementations.
+
+| Profile | Before (ms) | After (ms) | Delta |
+|---|---:|---:|---:|
+| 24 CRC32C checksums of 256 KiB | 9.731 | 4.789 | -50.8% |
+| 32 additions to a 160-node ring | 38.373 | 0.396 | -99.0% |
+| 12 stemming passes over 6,000 words | 81.215 | 74.778 | -7.9% |
+| 30,000 cosine distances over 64 dimensions | 5.852 | 5.633 | -3.7% |
+
+The architectural insight is to exploit established representation and ordering invariants. CRC words can advance through equivalent precomputed states, a sorted ring admits a linear merge without invalidating existing hashes, immutable stemming metadata is safe to share, and two locals already represent a validated vector pair without another container.
+
+The final quick run preserved deterministic operation counts, Gorilla's 8.487 bytes/sample and 1.885 ratio, and Raft's 104.167 virtual commits/sec in both networks. YCSB E changed from 18,543.931 to 19,553.783 ops/sec and P99 from 0.277 to 0.379 ms; TSDB ingest changed from 61,041.521 to 38,072.576 samples/sec in these short runs, while other wall timings varied in both directions. Checked-in benchmark reports and results were left unchanged.
+
+Added `tests/evo-perf-cycle-17.test.mjs` with five tests covering standard and randomized CRC differentials across word boundaries, offsets, seeds, Unicode, per-byte updates, and arbitrary chunks; 480 full-rebuild ring comparisons plus collisions and failure atomicity; official Porter fixtures and 3,000 generated suffix cases; 300 randomized vector differentials for all five public metrics plus validation precedence and re-entrancy; and deterministic microbenchmark diagnostics. Updated `docs/API_REFERENCE.md` with the internal behavior contracts.
+
+
+Verification: the focused Cycle 17, storage primitive, Multi-Raft, search, vector, and documentation run passed 80/80 tests with exit code 0. Final `npm test` passed 1202/1202 tests with zero failures, cancellation, or skips and exit code 0. Benchmark verification used an isolated final output directory; `benchmarks/REPORT.md` and `benchmarks/results/` were unchanged.
+
+
+## 2026-12-24 — Cycle 17: Security & reliability audit
+
+Reviewed every module in `src/storage/` and `src/btree/` against the original audit and the Cycle 9/13 storage hardening. Covered WAL limits and rollback after physically partial I/O, singleton group commits, manifest descriptor ownership, iterator cleanup retries, transaction initialization and identifier boundaries, recursive memory accounting, SSTable/page checksums and allocation limits, allocator recovery, scan/reference cleanup, and close failure handling. Added nine focused regressions in `tests/evo-audit-cycle-17.test.mjs`.
+
+- `WALWriter.append()` now matches the atomicity of `appendBatch()`: write or sync failure truncates back to the original offset, syncs the rollback when configured, and leaves the writer usable after a successful rollback. Both paths truncate after every append failure because a positioned write can physically modify the file and then throw before in-memory size accounting advances. Rollback failures remain fail-closed with an `AggregateError`. LSM singleton group commits and later writes therefore cannot recover a rejected WAL prefix.
+- Manifest append-error cleanup no longer discards a writer when its close also fails. The live writer remains registered for retry or later shutdown, and successful cleanup still clears it before valid-tail truncation.
+- `MergeIterator.return()` marks sources closed only after successful cleanup. A failed source `return()` can be retried without preventing cleanup of the remaining sources.
+- Transaction isolation and mode options are validated before snapshot allocation, so rejected initialization leaves no snapshot or active-transaction state. Transaction IDs allow the final safe integer and then reject exhaustion before allocating another snapshot.
+- SkipList memory estimates traverse object graphs iteratively, retaining cycle/shared-reference accounting and property evaluation order without recursive stack growth on deeply nested values.
+
+Verification: `node --test tests/evo-audit-cycle-17.test.mjs` passed 9/9 tests with exit code 0. The focused new, Cycle 13, WAL, compaction, MVCC, storage-primitives, and documentation run passed 101/101 tests. Final `npm test` passed 1211/1211 tests with zero failures, cancellation, skips, or open-handle hangs and exit code 0. Checked-in benchmark reports and results were unchanged.
+
+
+## 2026-12-24 — Cycle 17: Documentation sync and integration polish
+
+Reaudited the README, architecture, API reference, operations handbook, whitepaper, recent evolution entries, source/example exports, and checked-in benchmark measurements. The 97-module inventory and exported API documentation remain synchronized. Updated the verified totals and focused commands, retained the checked-in benchmark tables without regeneration, documented direct LSM checkpoint temporary-file cleanup, and added the Cycle 17 integration suite to the API feature index.
+
+Added five end-to-end regressions in `tests/evo-integration-cycle-17.test.mjs`: an HTTP singleton group-commit with a physically partial WAL write rolls back both user data and its atomic CDC outbox before exact retry and checkpoint reopen; an HTTP administrative flush propagates a manifest append failure even when cleanup close also fails, retains the writer, and retries into a valid checkpoint; invalid transaction options and safe-integer ID exhaustion leave no snapshots or active transactions across compaction and reopen; direct LSM checkpoint publication failure removes copied and `.tmp` files before an exact retry; and store shutdown drains an already queued transaction before a retryable WAL close failure and persistent reopen. Every scenario checks recursively for leftover `.tmp`, `.checkpoint-tmp`, and `.backup-tmp` artifacts. The campaign exposed no new source defect.
+
+Verification: `node --test tests/evo-integration-cycle-17.test.mjs` passed 5/5 tests with exit code 0. `node --test tests/evo-integration-cycle-17.test.mjs tests/docs.test.mjs tests/docs-showcase.test.mjs` passed 30/30 tests, and `npm test` passed 1216/1216 tests with zero failures, cancellation, or skips and exit code 0. Checked-in benchmark reports and results were retained without regeneration.
+
+
+## 2026-12-24 — Cycle 18: Cross-engine differential chaos
+
+Added `tests/evo-chaos-cycle-18.test.mjs`, a three-test deterministic campaign using seed `204346`. It drives RPC, RESP, and HTTP deletes and rewrites through historical LSM snapshots, SQL, TSDB/PromQL, B+Tree, CDC, WAL rotation, cache eviction, and compaction; reconciles delete/reinsert generations across BM25, HNSW, Graph, RTree, exact hybrid fusion, and columnar scans before coordinated reopen; injects acknowledgement failures after full-backup, incremental-backup, and restore publication renames have completed, then verifies and opens the published generations; and recovers a Raft-backed CDC replica after a failure between B+Tree and canonical LSM/TSDB application while an independent SQL audit consumer retains its own durable offset.
+
+The campaign exposed no new source defect. Initial failures were corrected in the test oracle for idempotent RESP deletion counts, identity-based R-tree removal, persistent root graph edges, JSON signed-zero normalization, and fresh block-cache statistics after reopen. No `src/` changes were required. Updated `docs/API_REFERENCE.md` and the synchronized verification totals for the added coverage.
+
+Verification: `node --test tests/evo-chaos-cycle-18.test.mjs` passed 3/3 tests with exit code 0. `npm test` passed 1219/1219 tests with zero failures, cancellation, or skips and exit code 0. Checked-in benchmark reports and results were retained without regeneration.
+
+
+## 2026-12-24 — Cycle 18: Deep review and performance pass
+
+Reviewed the largest HTTP, governance, SSTable, MVCC, SQL parser, storage, and TSDB modules alongside all prior evolution entries and `benchmarks/REPORT.md`. Ran the quick benchmark before and after the pass, redirecting final reports to an isolated output directory, and implemented three focused allocation and algorithmic improvements without changing public exports, token/error objects, admission decisions, reservation rollback, metric labels, or histogram results.
+
+- `SqlLexer.peek()` and `advance()` constructed temporary one-character strings merely to determine UTF-16 width. Lookahead and advancement now derive one- versus two-code-unit movement directly from the code point. Token values, raw slices, Unicode identifiers, quoted text, CRLF/newline positions, and syntax failures remain exact.
+- `RateLimiter.consumeWithDetails()` rebuilt its four scope/limiter descriptor arrays for every admission and serialized the same tenant/client key separately for token and window checks. Immutable descriptors now live on the limiter, and the client key is serialized at most once per request. First-rejection scope, reverse rollback order, bucket capacity handling, counters, and returned frozen decisions are unchanged.
+- HTTP request recording linearly scanned twelve latency bounds through a callback for every completed request. Binary search now places each duration in the same bucket with at most four comparisons, including exact bounds and non-finite values; JSON request keys and Prometheus output are unchanged.
+
+Targeted timings are medians of nine runs on Node.js v24.18.0/Windows-x64. Legacy references retain the temporary-character lexer, per-request limiter descriptors and duplicate key serialization, and linear histogram scan. Each row measures twelve tokenizations of a 1,500-fragment SQL document, 6,000 combined admissions, or 50,000 HTTP request records.
+
+| Profile | Before (ms) | After (ms) | Delta |
+|---|---:|---:|---:|
+| SQL lexer lookahead and advancement | 4.507 | 3.987 | -11.5% |
+| Combined tenant/client rate admission | 5.728 | 4.657 | -18.7% |
+| HTTP request accounting | 21.922 | 8.183 | -62.7% |
+
+The architectural insight is to retain immutable structure and use the representation already available at each hot-path boundary. Unicode code points encode their own UTF-16 width, limiter scopes do not change between requests, and sorted histogram bounds support direct binary placement. These changes reduce transient work without introducing caches whose ownership or invalidation could alter public behavior.
+
+The final quick run preserved deterministic operation counts, Gorilla's 8.487 bytes/sample and 1.885 ratio, and Raft's 104.167 virtual commits/sec in both networks. YCSB E changed from 16,356.975 to 16,653.067 ops/sec and P99 from 0.826 to 0.581 ms; TSDB ingest changed from 32,699.218 to 38,660.961 samples/sec in these short runs, while other wall timings varied in both directions. Checked-in benchmark reports and results were left unchanged.
+
+Added `tests/evo-perf-cycle-18.test.mjs` with four tests covering 615 directed/randomized lexer inputs and exact tokens/errors/Unicode positions, 4,000 randomized limiter comparisons across five configurations plus rejection rollback and identity boundaries, 6,000 exact HTTP histogram/JSON/Prometheus comparisons, and deterministic microbenchmark diagnostics. Updated `docs/API_REFERENCE.md` with the internal behavior contracts. The new suite passed 4/4 tests, and the existing SQL parser, governance, and HTTP suites passed 108/108 tests.
+
+Verification: `node --test tests/docs.test.mjs tests/docs-showcase.test.mjs tests/evo-perf-cycle-18.test.mjs` passed 29/29 tests, and final `npm test` passed 1223/1223 tests with zero failures, cancellation, or skips and exit code 0. Benchmark verification used an isolated final output directory; `benchmarks/REPORT.md` and `benchmarks/results/` were unchanged.

@@ -160,6 +160,15 @@ if (isMain) {
     console.log(`  数据存放文件夹     : ${app.dataDir}`);
     console.log(`  传输加密           : ${app.tlsEnabled ? '已开启（本地安全证书）' : '未开启（仅限本机试用）'}`);
     console.log(`  登录口令保护       : ${app.authEnabled ? '已开启' : '未开启（仅限本机试用）'}`);
+    console.log('  WAL 崩溃持久化     : syncOnWrite: true 时覆盖 LSM KV 与 TSDB；本启动器已显式开启');
+    console.log('  直接打开 LSM      : LSMStore.open() 默认 syncOnWrite: false，抗崩溃写入需显式设为 true');
+    console.log('  辅助索引持久化     : BM25/Graph/HNSW/RTree 在 close()/checkpoint() 保存；SIGKILL/断电可丢未检查点写入');
+    console.log('  辅助索引镜像       : 重要辅助数据需镜像到 LSM 才能从 WAL 重建（示例：examples/game-backend/）');
+    console.log('  TLS 证书要求       : --tls 自动生成需要系统 openssl；提供 --key + --cert 时不需要');
+    console.log("  目录布局           : CLI --data ./dir 直接使用 ./dir；AegisEngine.open('./dir') 使用 ./dir/lsm");
+    console.log('  RESP 边界          : JSON+base64 兼容层、单个串行队列；MULTI/EXEC 非原子');
+    console.log('  SQL 边界           : 单语句执行；多语句事务请使用 JavaScript MVCC API');
+    console.log('  Raft 边界          : Raft/Multi-Raft 是进程内模拟器，不是多主机网络共识');
     if (app.adminToken) {
       console.log(`  本次临时管理口令   : ${app.adminToken}`);
       console.log('  口令有效期提示     : 默认 1 小时有效；到期可重启刷新或提前设置 AEGIS_ADMIN_PASSWORD');

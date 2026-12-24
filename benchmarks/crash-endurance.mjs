@@ -24,6 +24,8 @@ function parseArgs(argv) {
     reportPath: null,
     keepTemp: false,
     concurrency: 12,
+    minHardKills: null,
+    workerLoop: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
@@ -34,18 +36,27 @@ function parseArgs(argv) {
     else if (a === '--cycles') opts.cycles = Math.max(1, Number.parseInt(argv[++i], 10) || 5);
     else if (a === '--duration-sec') opts.durationSec = Math.max(0, Number.parseInt(argv[++i], 10) || 0);
     else if (a === '--ops-per-cycle') opts.maxOpsPerCycle = Math.max(1, Number.parseInt(argv[++i], 10) || 500);
-    else if (a === '--kill-min-ms') opts.killAfterMsMin = Math.max(50, Number.parseInt(argv[++i], 10) || 120);
+    else if (a === '--kill-min-ms') opts.killAfterMsMin = Math.max(1, Number.parseInt(argv[++i], 10) || 120);
     else if (a === '--kill-max-ms') opts.killAfterMsMax = Math.max(opts.killAfterMsMin, Number.parseInt(argv[++i], 10) || 450);
     else if (a === '--concurrency') opts.concurrency = Math.max(1, Number.parseInt(argv[++i], 10) || 12);
+    else if (a === '--min-hard-kills') {
+      const value = Number(argv[++i]);
+      if (!Number.isSafeInteger(value) || value < 0) {
+        throw new RangeError('--min-hard-kills must be a non-negative safe integer');
+      }
+      opts.minHardKills = value;
+    }
+    else if (a === '--worker-loop') opts.workerLoop = true;
     else if (a === '--report') opts.reportPath = argv[++i];
     else if (a === '--keep-temp') opts.keepTemp = true;
     else if (a === '--help' || a === '-h') {
-      console.log('Usage: node benchmarks/crash-endurance.mjs [--cycles N] [--duration-sec S] [--ops-per-cycle K] [--concurrency C] [--report path]');
+      console.log('Usage: node benchmarks/crash-endurance.mjs [--cycles N] [--duration-sec S] [--ops-per-cycle K] [--concurrency C] [--kill-min-ms MS] [--kill-max-ms MS] [--min-hard-kills N] [--worker-loop] [--report path]');
       process.exit(0);
     } else {
       throw new RangeError(`Unknown option: ${a}`);
     }
   }
+  opts.minHardKills ??= opts.cycles > 0 ? Math.min(opts.cycles, 1) : 0;
   return opts;
 }
 
@@ -161,7 +172,7 @@ async function runWorker(opts) {
   let ackCount = 0;
   const workerId = process.pid;
   const active = async () => {
-    while (nextIdx < opts.maxOpsPerCycle) {
+    while (opts.workerLoop || nextIdx < opts.maxOpsPerCycle) {
       const idx = nextIdx++;
       const opId = `${opts.runTag}:${idx}`;
       const key = `acct:${String(idx % 80).padStart(4, '0')}`;
@@ -196,10 +207,23 @@ async function runWorker(opts) {
  * of acknowledged durable writes.
  *
  * @param {object} [options]
+ * @param {number} [options.cycles=5] Minimum number of cycles to execute.
+ * @param {number} [options.durationSec=0] Optional additional run duration in seconds.
+ * @param {number} [options.maxOpsPerCycle=500] Operation limit for each worker process; unlimited in loop mode.
+ * @param {number} [options.killAfterMsMin=120] Minimum delay before the hard kill.
+ * @param {number} [options.killAfterMsMax=450] Maximum delay before the hard kill.
+ * @param {number} [options.concurrency=12] Concurrent operations within each worker.
+ * @param {number} [options.minHardKills] Required kills; defaults to one for positive cycle counts and zero otherwise.
+ * @param {boolean} [options.workerLoop=false] Keep workers active until the parent hard-kills them.
+ * @param {string} [options.dataDir] Existing scratch directory; an owned temporary directory is used by default.
+ * @param {string|null} [options.reportPath=null] Optional JSON summary destination.
+ * @param {boolean} [options.keepTemp=false] Preserve an owned temporary directory after the run.
+ * @returns {Promise<object>} Cycle details and aggregate crash-recovery verification results.
  */
 export async function runCrashEndurance(options = {}) {
+  const cycles = options.cycles ?? 5;
   const opts = {
-    cycles: options.cycles ?? 5,
+    cycles,
     durationSec: options.durationSec ?? 0,
     maxOpsPerCycle: options.maxOpsPerCycle ?? 500,
     killAfterMsMin: options.killAfterMsMin ?? 120,
@@ -207,7 +231,12 @@ export async function runCrashEndurance(options = {}) {
     concurrency: options.concurrency ?? 12,
     reportPath: options.reportPath ?? null,
     keepTemp: options.keepTemp ?? false,
+    minHardKills: options.minHardKills ?? (cycles > 0 ? Math.min(cycles, 1) : 0),
+    workerLoop: options.workerLoop ?? false,
   };
+  if (!Number.isSafeInteger(opts.minHardKills) || opts.minHardKills < 0) {
+    throw new RangeError('minHardKills must be a non-negative safe integer');
+  }
   const dataDir = options.dataDir ?? fs.mkdtempSync(path.join(tmpdir(), 'aegis-crash-endurance-'));
   const ownedDir = !options.dataDir;
   const baselinePath = path.join(dataDir, 'baseline.json');
@@ -230,7 +259,7 @@ export async function runCrashEndurance(options = {}) {
         + Math.floor(Math.random() * Math.max(1, opts.killAfterMsMax - opts.killAfterMsMin));
       fs.rmSync(cycleWalPath, { force: true });
 
-      const child = spawn(process.execPath, [
+      const workerArgs = [
         SCRIPT_PATH,
         '--worker',
         '--data-dir', dbDir,
@@ -238,7 +267,9 @@ export async function runCrashEndurance(options = {}) {
         '--run-tag', `c${cycle}`,
         '--ops-per-cycle', String(opts.maxOpsPerCycle),
         '--concurrency', String(opts.concurrency),
-      ], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+      ];
+      if (opts.workerLoop) workerArgs.push('--worker-loop');
+      const child = spawn(process.execPath, workerArgs, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
 
       let stdout = '';
       let stderr = '';
@@ -353,8 +384,15 @@ export async function runCrashEndurance(options = {}) {
       mismatches: 0,
       cycles: cycleResults,
     };
-    if (opts.cycles > 0 && summary.finalVerifiedKeys === 0) {
+    if (opts.cycles > 0 && summary.finalVerifiedKeys <= 0) {
       throw new Error('Crash endurance completed without verifying any acknowledged writes');
+    }
+    if (summary.hardKills < opts.minHardKills) {
+      throw new Error(
+        `Crash endurance recorded ${summary.hardKills} hard kill(s), below the required minimum of ${opts.minHardKills}; `
+        + 'workers exited before being hard-killed. Use a larger --ops-per-cycle or --worker-loop, '
+        + 'or shorten --kill-min-ms/--kill-max-ms.',
+      );
     }
     if (opts.reportPath) {
       fs.mkdirSync(path.dirname(path.resolve(opts.reportPath)), { recursive: true });

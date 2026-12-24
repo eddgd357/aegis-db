@@ -24,6 +24,7 @@ export class PromQLExecutionError extends Error {
 }
 
 const MAX_EXPRESSION_DEPTH = 200;
+const DEFAULT_MAX_EVALUATION_POINTS = 11_000;
 
 /** @param {unknown} root */
 function assertExpressionDepth(root) {
@@ -155,13 +156,30 @@ function timestamp(value, name) {
   return number;
 }
 
+/** @param {unknown} value @returns {number} */
+function evaluationPointLimit(value) {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new PromQLExecutionError('maxEvaluationPoints must be a positive safe integer');
+  }
+  return value;
+}
+
+/** @param {object} context */
+function reserveEvaluationPoint(context) {
+  context.evaluation.points += 1;
+  if (context.evaluation.points > context.evaluation.maxEvaluationPoints) {
+    throw new PromQLExecutionError(`PromQL evaluation exceeds maximum of ${context.evaluation.maxEvaluationPoints} points`);
+  }
+}
+
 export class PromQLExecutor {
-  /** @param {any} tsdb @param {{ lookbackMs?: number, defaultStepMs?: number }} [options={}] */
+  /** @param {any} tsdb @param {{ lookbackMs?: number, defaultStepMs?: number, maxEvaluationPoints?: number }} [options={}] */
   constructor(tsdb, options = {}) {
     if (tsdb === null || typeof tsdb !== 'object') throw new TypeError('PromQLExecutor requires a TSDB instance');
     this.tsdb = tsdb;
     this.lookbackMs = options.lookbackMs ?? tsdb.options?.lookbackMs ?? 300_000;
     this.defaultStepMs = options.defaultStepMs ?? 60_000;
+    this.maxEvaluationPoints = evaluationPointLimit(options.maxEvaluationPoints ?? DEFAULT_MAX_EVALUATION_POINTS);
   }
 
   /** @param {string|object} expression @param {object|number} [options={}] @returns {Promise<object>} */
@@ -181,7 +199,15 @@ export class PromQLExecutor {
     const ast = typeof expression === 'string' ? parsePromQL(expression) : expression;
     if (typeof expression !== 'string') assertExpressionDepth(ast);
     const time = timestamp(options.time ?? options.timestamp ?? options.ts ?? Date.now(), 'query time');
-    const context = { start: time, end: time, step: this.defaultStepMs };
+    const context = {
+      start: time,
+      end: time,
+      step: this.defaultStepMs,
+      evaluation: {
+        points: 0,
+        maxEvaluationPoints: evaluationPointLimit(options.maxEvaluationPoints ?? this.maxEvaluationPoints),
+      },
+    };
     const evaluated = await this._evaluate(ast, time, context);
     if (evaluated.type === 'scalar') return { resultType: 'scalar', result: [seconds(time), formatValue(evaluated.value)] };
     if (evaluated.type === 'string') return { resultType: 'string', result: [seconds(time), evaluated.value] };
@@ -205,20 +231,29 @@ export class PromQLExecutor {
     const interval = Number(options.step ?? options.stepMs ?? this.defaultStepMs);
     if (!Number.isFinite(interval) || interval <= 0) throw new PromQLExecutionError('Range query step must be positive');
     if (start > finish) throw new PromQLExecutionError('Range query start must not exceed end');
-    const context = { start, end: finish, step: interval };
+    const context = {
+      start,
+      end: finish,
+      step: interval,
+      evaluation: {
+        points: 0,
+        maxEvaluationPoints: evaluationPointLimit(options.maxEvaluationPoints ?? this.maxEvaluationPoints),
+      },
+    };
     const series = new Map();
     for (let time = start; time <= finish;) {
+      reserveEvaluationPoint(context);
       const evaluated = await this._evaluate(ast, time, context);
       if (evaluated.type === 'matrix') throw new PromQLExecutionError('A range query expression must not return a range vector');
       if (evaluated.type === 'string') throw new PromQLExecutionError('A range query expression must not return a string');
       if (evaluated.type === 'scalar') {
-        const entry = series.get('') ?? { labels: {}, samples: [] };
+        const entry = series.get('') ?? { key: canonicalSeriesKey({}), labels: {}, samples: [] };
         entry.samples.push({ timestamp: time, value: evaluated.value });
         series.set('', entry);
       } else {
         for (const sample of evaluated.value) {
           const key = canonicalSeriesKey(sample.labels);
-          const entry = series.get(key) ?? { labels: { ...sample.labels }, samples: [] };
+          const entry = series.get(key) ?? { key, labels: { ...sample.labels }, samples: [] };
           entry.samples.push({ timestamp: time, value: sample.value });
           series.set(key, entry);
         }
@@ -230,7 +265,7 @@ export class PromQLExecutor {
     }
     return {
       resultType: 'matrix',
-      result: [...series.values()].sort((left, right) => canonicalSeriesKey(left.labels).localeCompare(canonicalSeriesKey(right.labels))).map((entry) => ({
+      result: [...series.values()].sort((left, right) => left.key.localeCompare(right.key)).map((entry) => ({
         metric: entry.labels,
         values: entry.samples.map((sample) => [seconds(sample.timestamp), formatValue(sample.value)]),
       })),
@@ -289,6 +324,7 @@ export class PromQLExecutor {
         const start = timestamp(modified.time - node.range, 'subquery start');
         const series = new Map();
         for (let evaluationTime = start; evaluationTime <= modified.time;) {
+          reserveEvaluationPoint(context);
           const evaluated = await this._evaluate(node.expr, evaluationTime, context);
           if (evaluated.type !== 'vector') throw new PromQLExecutionError('A subquery must return an instant vector');
           for (const sample of evaluated.value) {
@@ -474,9 +510,10 @@ export class PromQLExecutor {
       if (!Number.isInteger(k) || k < 0) throw new PromQLExecutionError(`${node.op} parameter must be a non-negative integer`);
       const output = [];
       for (const group of groups.values()) {
-        const ordered = [...group.samples].sort((left, right) => (right.value - left.value) * (node.op === 'topk' ? 1 : -1)
-          || canonicalSeriesKey(left.labels).localeCompare(canonicalSeriesKey(right.labels)));
-        output.push(...ordered.slice(0, k));
+        const ordered = group.samples.map((sample) => ({ sample, key: canonicalSeriesKey(sample.labels) }));
+        ordered.sort((left, right) => (right.sample.value - left.sample.value) * (node.op === 'topk' ? 1 : -1)
+          || left.key.localeCompare(right.key));
+        for (let index = 0; index < Math.min(k, ordered.length); index += 1) output.push(ordered[index].sample);
       }
       return { type: 'vector', value: output };
     }

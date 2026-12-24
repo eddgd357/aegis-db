@@ -458,7 +458,8 @@ export function pageRank(graph, options = {}) {
   }
   const ids = vertexIds(graph);
   const count = ids.length;
-  const ranks = new Map();
+  let ranks = new Map();
+  let next = new Map();
   if (count === 0) return ranks;
   const outgoing = new Map(ids.map((id) => [id, []]));
   for (const edge of graph.getEdges()) {
@@ -470,7 +471,7 @@ export function pageRank(graph, options = {}) {
     let dangling = 0;
     for (const id of ids) if (outgoing.get(id).length === 0) dangling += ranks.get(id);
     const base = (1 - damping) / count + damping * dangling / count;
-    const next = new Map(ids.map((id) => [id, base]));
+    for (const id of ids) next.set(id, base);
     for (const id of ids) {
       const targets = outgoing.get(id);
       if (targets.length === 0) continue;
@@ -479,7 +480,7 @@ export function pageRank(graph, options = {}) {
     }
     let delta = 0;
     for (const id of ids) delta += Math.abs(next.get(id) - ranks.get(id));
-    for (const [id, rank] of next) ranks.set(id, rank);
+    [ranks, next] = [next, ranks];
     if (delta <= tolerance) break;
   }
   return ranks;

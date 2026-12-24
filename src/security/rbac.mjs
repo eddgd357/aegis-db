@@ -21,7 +21,10 @@ export const PERMISSIONS = Object.freeze([
   'kv:read',
   'kv:write',
   'sql:query',
+  'sql:write',
+  'tsdb:query',
   'tsdb:ingest',
+  'stats:read',
   'admin:compact',
 ]);
 export const GAME_PERMISSIONS = Object.freeze(['game:read', 'game:write', 'game:trade']);
@@ -74,10 +77,12 @@ export class TokenError extends SecurityError {
 }
 
 export class AuditIntegrityError extends SecurityError {
-  /** @param {string} message */
-  constructor(message) {
+  /** @param {string} message @param {{ lineNumber?: number, reason?: string }} [details] */
+  constructor(message, details = {}) {
     super(message, 'AUDIT_INTEGRITY_FAILED');
     this.name = 'AuditIntegrityError';
+    this.lineNumber = details.lineNumber ?? null;
+    this.reason = details.reason ?? null;
   }
 }
 
@@ -92,7 +97,7 @@ function assertObject(value, name) {
 function toBuffer(value, name) {
   if (typeof value === 'string') return Buffer.from(value, 'utf8');
   if (value instanceof Uint8Array) {
-    return Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+    return Buffer.from(value);
   }
   throw new TypeError(`${name} must be a string, Buffer, or Uint8Array`);
 }
@@ -782,11 +787,13 @@ async function* readAuditLines(filePath) {
   const stream = createReadStream(filePath);
   const decoder = new TextDecoder('utf-8');
   let pending = '';
+  let lineNumber = 0;
   try {
     for await (const chunk of stream) {
       pending += decoder.decode(chunk, { stream: true });
       let newline = pending.indexOf('\n');
       while (newline >= 0) {
+        lineNumber += 1;
         yield pending.slice(0, newline);
         pending = pending.slice(newline + 1);
         newline = pending.indexOf('\n');
@@ -797,7 +804,10 @@ async function* readAuditLines(filePath) {
   }
   pending += decoder.decode();
   if (pending.length > 0) {
-    throw new AuditIntegrityError('Audit file ends with a partial record');
+    throw new AuditIntegrityError(`Audit file is truncated at line ${lineNumber + 1}: partial record`, {
+      lineNumber: lineNumber + 1,
+      reason: 'truncated',
+    });
   }
 }
 
@@ -813,40 +823,87 @@ async function* readAuditLines(filePath) {
 async function* streamAuditEntries(filePath) {
   let previousHash = GENESIS_HASH;
   let expectedSequence = 1;
+  let lineNumber = 0;
   for await (const line of readAuditLines(filePath)) {
+    lineNumber += 1;
     let parsed;
     try {
       parsed = JSON.parse(line);
     } catch {
-      throw new AuditIntegrityError('Audit file contains malformed JSON');
+      throw new AuditIntegrityError(`Audit file contains malformed JSON at line ${lineNumber}`, {
+        lineNumber,
+        reason: 'malformed-json',
+      });
     }
     try {
-      if (!validAuditEntryShape(parsed) || parsed.sequence !== expectedSequence
-        || parsed.previousHash !== previousHash
-        || !safeHashEqual(parsed.hash, hashAuditEntry(parsed))) {
-        throw new AuditIntegrityError('Audit file hash-chain verification failed');
+      let reason = null;
+      if (!validAuditEntryShape(parsed)) reason = 'invalid-entry';
+      else if (parsed.sequence !== expectedSequence) reason = 'sequence';
+      else if (parsed.previousHash !== previousHash) reason = 'chain';
+      else if (!safeHashEqual(parsed.hash, hashAuditEntry(parsed))) reason = 'hash';
+      if (reason !== null) {
+        throw new AuditIntegrityError(`Audit file hash-chain verification failed at line ${lineNumber}`, {
+          lineNumber,
+          reason,
+        });
       }
     } catch (error) {
       if (error instanceof AuditIntegrityError) throw error;
-      throw new AuditIntegrityError('Audit file hash-chain verification failed');
+      throw new AuditIntegrityError(`Audit file hash-chain verification failed at line ${lineNumber}`, {
+        lineNumber,
+        reason: 'invalid-entry',
+      });
     }
     previousHash = parsed.hash;
     expectedSequence += 1;
     yield {
       entry: Object.freeze({ ...parsed, details: cloneDetails(parsed.details) }),
       length: Buffer.byteLength(line, 'utf8') + 1,
+      lineNumber,
     };
+  }
+}
+
+/**
+ * Verifies an audit file and retains the first failing line and verified prefix.
+ * File-system and integrity failures are reported rather than thrown.
+ *
+ * @param {string} filePath
+ * @returns {Promise<Readonly<{ valid: boolean, entries: number,
+ *   lineNumber: number | null, reason: string | null, message: string | null,
+ *   headHash: string }>>}
+ */
+export async function verifyAuditFileDetailed(filePath) {
+  let entries = 0;
+  let headHash = GENESIS_HASH;
+  try {
+    for await (const { entry } of streamAuditEntries(filePath)) {
+      entries += 1;
+      headHash = entry.hash;
+    }
+    return Object.freeze({
+      valid: true,
+      entries,
+      lineNumber: null,
+      reason: null,
+      message: null,
+      headHash,
+    });
+  } catch (error) {
+    return Object.freeze({
+      valid: false,
+      entries,
+      lineNumber: error?.lineNumber ?? null,
+      reason: error?.reason ?? error?.code ?? 'VERIFICATION_FAILED',
+      message: error instanceof Error ? error.message : String(error),
+      headHash,
+    });
   }
 }
 
 /** @param {string} filePath @returns {Promise<boolean>} */
 export async function verifyAuditFile(filePath) {
-  try {
-    for await (const { entry } of streamAuditEntries(filePath)) void entry;
-    return true;
-  } catch {
-    return false;
-  }
+  return (await verifyAuditFileDetailed(filePath)).valid;
 }
 
 /**
@@ -1056,12 +1113,17 @@ function normalizeScopes(options) {
   return scoped ? scopes : null;
 }
 
+/** @param {{ keyPattern: string, prefix: boolean }} scope @param {string | undefined} key */
+function scopeMatches(scope, key) {
+  if (key === undefined) return !scope.prefix && scope.keyPattern === '*';
+  if (typeof key !== 'string') throw new TypeError('key must be a string');
+  return scope.prefix ? key.startsWith(scope.keyPattern) : matchesKeyPattern(scope.keyPattern, key);
+}
+
 /** @param {object} grant @param {string | undefined} key @param {string} permission */
 function grantMatches(grant, key, permission) {
   if (grant.permission !== WILDCARD_PERMISSION && grant.permission !== permission) return false;
-  if (key === undefined) return !['kv:read', 'kv:write'].includes(permission);
-  if (typeof key !== 'string') throw new TypeError('key must be a string');
-  return grant.prefix ? key.startsWith(grant.keyPattern) : matchesKeyPattern(grant.keyPattern, key);
+  return scopeMatches(grant, key);
 }
 
 /**
@@ -1133,9 +1195,7 @@ export class RBAC {
   /** @param {string} name @returns {boolean} */
   deleteRole(name) {
     for (const user of this._users.values()) {
-      if ([...user.roles.values()].some((assignment) => assignment.role === name)) {
-        throw new SecurityError(`Role is still assigned: ${name}`, 'ROLE_IN_USE');
-      }
+      if (user.roles.has(name)) throw new SecurityError(`Role is still assigned: ${name}`, 'ROLE_IN_USE');
     }
     return this._roles.delete(name);
   }
@@ -1228,9 +1288,10 @@ export class RBAC {
       const role = this._roles.get(assignment.role);
       if (role === undefined) continue;
       for (const grant of role.grants) {
-        if (!grantMatches(grant, key, permission)) continue;
+        if (grant.permission !== WILDCARD_PERMISSION && grant.permission !== permission) continue;
+        if (!scopeMatches(grant, key)) continue;
         if (assignment.scopes === null) return true;
-        if (assignment.scopes.some((scope) => grantMatches({ ...grant, ...scope }, key, permission))) return true;
+        for (const scope of assignment.scopes) if (scopeMatches(scope, key)) return true;
       }
     }
     return false;

@@ -2,11 +2,11 @@ import { Buffer } from 'node:buffer';
 import {
   closeSync,
   fsyncSync,
+  fstatSync,
   ftruncateSync,
   openSync,
   promises as fs,
-  readFileSync,
-  statSync,
+  readSync,
 } from 'node:fs';
 
 import { crc32c, crc32cByte, maskCrc } from './crc32.mjs';
@@ -94,6 +94,16 @@ function assertSequence(value, name = 'seq') {
 function assertPath(path) {
   if (typeof path !== 'string' || path.length === 0) {
     throw new TypeError('WAL path must be a non-empty string');
+  }
+}
+
+/** @param {string} path @returns {Promise<import('node:fs/promises').FileHandle>} */
+async function openWritable(path) {
+  try {
+    return await fs.open(path, 'r+');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return fs.open(path, 'wx+');
   }
 }
 
@@ -442,24 +452,29 @@ export class WALCorruptionError extends Error {
 export class WALWriter {
   /**
    * @param {string} path
-   * @param {{ syncOnWrite?: boolean, maxFileSize?: number }} [options]
+   * @param {{ syncOnWrite?: boolean, maxFileSize?: number, maxRecordSize?: number }} [options]
    */
   constructor(path, options = {}) {
     assertPath(path);
     assertOptions(options, 'WALWriter options');
-    const { syncOnWrite = false, maxFileSize = Number.POSITIVE_INFINITY } = options;
+    const {
+      syncOnWrite = false,
+      maxFileSize = Number.POSITIVE_INFINITY,
+      maxRecordSize = Number.POSITIVE_INFINITY,
+    } = options;
     if (typeof syncOnWrite !== 'boolean') {
       throw new TypeError('syncOnWrite must be a boolean');
     }
-    if (typeof maxFileSize !== 'number'
-      || (maxFileSize !== Number.POSITIVE_INFINITY
-        && (!Number.isSafeInteger(maxFileSize) || maxFileSize < 0))) {
-      throw new RangeError('maxFileSize must be a non-negative safe integer or Infinity');
+    for (const [name, value] of [['maxFileSize', maxFileSize], ['maxRecordSize', maxRecordSize]]) {
+      if (value !== Number.POSITIVE_INFINITY && (!Number.isSafeInteger(value) || value < 0)) {
+        throw new RangeError(`${name} must be a non-negative safe integer or Infinity`);
+      }
     }
 
     this._path = path;
     this._syncOnWrite = syncOnWrite;
     this._maxFileSize = maxFileSize;
+    this._maxRecordSize = maxRecordSize;
     this._handle = null;
     this._size = 0;
     this._failed = false;
@@ -477,6 +492,10 @@ export class WALWriter {
 
   get maxFileSize() {
     return this._maxFileSize;
+  }
+
+  get maxRecordSize() {
+    return this._maxRecordSize;
   }
 
   get shouldRotate() {
@@ -507,7 +526,7 @@ export class WALWriter {
       if (this._handle !== null) {
         return this;
       }
-      const handle = await fs.open(this._path, 'a+');
+      const handle = await openWritable(this._path);
       try {
         const stat = await handle.stat();
         this._size = stat.size;
@@ -527,6 +546,12 @@ export class WALWriter {
     }
     if (this._failed) {
       throw new Error('WALWriter cannot continue after a partial I/O failure');
+    }
+  }
+
+  _assertRecordSize(size) {
+    if (size > this._maxRecordSize) {
+      throw new RangeError(`WAL record exceeds ${this._maxRecordSize} bytes`);
     }
   }
 
@@ -553,6 +578,7 @@ export class WALWriter {
    */
   async _append(payload, sync) {
     this._requireOpen();
+    this._assertRecordSize(payload.length);
     const initialSize = this._size;
     try {
       const blockOffset = this._size % BLOCK_SIZE;
@@ -606,8 +632,32 @@ export class WALWriter {
    */
   async append(payload) {
     assertBytes(payload);
+    this._assertRecordSize(payload.length);
     const copy = Buffer.from(payload);
-    return this._enqueue(() => this._append(copy, this._syncOnWrite));
+    return this._enqueue(async () => {
+      this._requireOpen();
+      const initialSize = this._size;
+      try {
+        return await this._append(copy, this._syncOnWrite);
+      } catch (error) {
+        this._failed = true;
+        try {
+          await this._handle.truncate(initialSize);
+          this._size = initialSize;
+          if (this._syncOnWrite) {
+            await this._handle.sync();
+          }
+          this._failed = false;
+        } catch (rollbackError) {
+          throw new AggregateError(
+            [error, rollbackError],
+            'WAL append failed and its partial writes could not be rolled back',
+            { cause: error },
+          );
+        }
+        throw error;
+      }
+    });
   }
 
   /**
@@ -625,10 +675,12 @@ export class WALWriter {
     const copies = [];
     for (const payload of payloads) {
       assertBytes(payload);
+      this._assertRecordSize(payload.length);
       copies.push(Buffer.from(payload));
     }
     return this._enqueue(async () => {
       this._requireOpen();
+      const initialSize = this._size;
       const results = [];
       try {
         for (const payload of copies) {
@@ -640,6 +692,20 @@ export class WALWriter {
         return results;
       } catch (error) {
         this._failed = true;
+        try {
+          await this._handle.truncate(initialSize);
+          this._size = initialSize;
+          if (this._syncOnWrite && copies.length > 0) {
+            await this._handle.sync();
+          }
+          this._failed = false;
+        } catch (rollbackError) {
+          throw new AggregateError(
+            [error, rollbackError],
+            'WAL batch append failed and its partial writes could not be rolled back',
+            { cause: error },
+          );
+        }
         throw error;
       }
     });
@@ -661,20 +727,40 @@ export class WALWriter {
     assertPath(newPath);
     return this._enqueue(async () => {
       this._requireOpen();
+      const oldPath = this._path;
+      const oldSize = this._size;
+      const oldFailed = this._failed;
       const oldHandle = this._handle;
       await oldHandle.close();
       this._handle = null;
-      this._path = newPath;
-      this._size = 0;
-      this._failed = false;
-      const handle = await fs.open(newPath, 'a+');
+      let handle = null;
       try {
+        handle = await openWritable(newPath);
         const stat = await handle.stat();
-        this._size = stat.size;
         this._handle = handle;
+        this._path = newPath;
+        this._size = stat.size;
+        this._failed = false;
         return this;
       } catch (error) {
-        await handle.close();
+        await handle?.close().catch(() => undefined);
+        try {
+          const restored = await openWritable(oldPath);
+          const stat = await restored.stat();
+          this._handle = restored;
+          this._path = oldPath;
+          this._size = stat.size;
+          this._failed = oldFailed;
+        } catch (recoveryError) {
+          this._path = oldPath;
+          this._size = oldSize;
+          this._failed = true;
+          throw new AggregateError(
+            [error, recoveryError],
+            'WAL rotation failed and the previous segment could not be reopened',
+            { cause: error },
+          );
+        }
         throw error;
       }
     });
@@ -733,6 +819,93 @@ export class WALReader {
     return strict;
   }
 
+  async _readData() {
+    let handle = null;
+    try {
+      handle = await fs.open(this.path, 'r');
+      const stat = await handle.stat();
+      if (stat.size > this.maxFileSize) {
+        throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
+      }
+      if (this.maxFileSize === Number.POSITIVE_INFINITY) {
+        return await handle.readFile();
+      }
+      const limit = this.maxFileSize + 1;
+      let data = Buffer.allocUnsafe(Math.min(stat.size + 1, limit));
+      let length = 0;
+      while (true) {
+        if (length === data.length) {
+          if (data.length > this.maxFileSize) {
+            throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
+          }
+          const nextLength = Math.min(limit, Math.max(1, data.length * 2));
+          const grown = Buffer.allocUnsafe(nextLength);
+          data.copy(grown, 0, 0, length);
+          data = grown;
+        }
+        const result = await handle.read(data, length, data.length - length, length);
+        if (result.bytesRead === 0) break;
+        length += result.bytesRead;
+      }
+      if (length > this.maxFileSize) {
+        throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
+      }
+      return data.subarray(0, length);
+    } catch (error) {
+      if (error.code === 'ENOENT') return Buffer.alloc(0);
+      throw error;
+    } finally {
+      await handle?.close();
+    }
+  }
+
+  _readDataSync() {
+    let descriptor = null;
+    try {
+      descriptor = openSync(this.path, 'r');
+      const size = fstatSync(descriptor).size;
+      if (size > this.maxFileSize) {
+        throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
+      }
+      if (this.maxFileSize === Number.POSITIVE_INFINITY) {
+        const data = Buffer.allocUnsafe(size);
+        let length = 0;
+        while (length < size) {
+          const read = readSync(descriptor, data, length, size - length, length);
+          if (read === 0) break;
+          length += read;
+        }
+        return data.subarray(0, length);
+      }
+      const limit = this.maxFileSize + 1;
+      let data = Buffer.allocUnsafe(Math.min(size + 1, limit));
+      let length = 0;
+      while (true) {
+        if (length === data.length) {
+          if (data.length > this.maxFileSize) {
+            throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
+          }
+          const nextLength = Math.min(limit, Math.max(1, data.length * 2));
+          const grown = Buffer.allocUnsafe(nextLength);
+          data.copy(grown, 0, 0, length);
+          data = grown;
+        }
+        const read = readSync(descriptor, data, length, data.length - length, length);
+        if (read === 0) break;
+        length += read;
+      }
+      if (length > this.maxFileSize) {
+        throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
+      }
+      return data.subarray(0, length);
+    } catch (error) {
+      if (error.code === 'ENOENT') return Buffer.alloc(0);
+      throw error;
+    } finally {
+      if (descriptor !== null) closeSync(descriptor);
+    }
+  }
+
   /**
    * Replays complete records and stops at the first damaged logical record. The
    * returned Buffer array also exposes records, diagnostics, and the diagnostic
@@ -743,23 +916,7 @@ export class WALReader {
    */
   async readAll(options = {}) {
     const strict = this._strictOption(options);
-    let data;
-    try {
-      const stat = await fs.stat(this.path);
-      if (stat.size > this.maxFileSize) {
-        throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
-      }
-      data = await fs.readFile(this.path);
-      if (data.length > this.maxFileSize) {
-        throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
-      }
-    } catch (error) {
-      if (error.code !== 'ENOENT') {
-        throw error;
-      }
-      data = Buffer.alloc(0);
-    }
-    return this._parse(data, strict);
+    return this._parse(await this._readData(), strict);
   }
 
   /**
@@ -768,22 +925,7 @@ export class WALReader {
    */
   readAllSync(options = {}) {
     const strict = this._strictOption(options);
-    let data;
-    try {
-      if (statSync(this.path).size > this.maxFileSize) {
-        throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
-      }
-      data = readFileSync(this.path);
-      if (data.length > this.maxFileSize) {
-        throw new RangeError(`WAL file exceeds ${this.maxFileSize} bytes`);
-      }
-    } catch (error) {
-      if (error.code !== 'ENOENT') {
-        throw error;
-      }
-      data = Buffer.alloc(0);
-    }
-    return this._parse(data, strict);
+    return this._parse(this._readDataSync(), strict);
   }
 
   /**

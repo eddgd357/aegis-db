@@ -53,51 +53,53 @@ function defaultComparator(left, right) {
 }
 
 /**
- * Produces a shallow recursive estimate suitable for memory thresholds. Cycles
- * are counted once per estimate, and cycle-tracking state is allocated lazily
- * only when an object graph is encountered.
+ * Produces a shallow estimate suitable for memory thresholds. Object graphs are
+ * traversed iteratively, cycles are counted once per estimate, and cycle-tracking
+ * state is allocated lazily only when an object graph is encountered.
  *
  * @param {unknown} value
  * @param {WeakSet<object>} [seen]
  * @returns {number}
  */
 function estimateSize(value, seen) {
-  if (value === null || value === undefined) {
-    return 0;
-  }
-  if (typeof value === 'string') {
-    return 16 + Buffer.byteLength(value, 'utf8');
-  }
-  if (typeof value === 'number' || typeof value === 'bigint' || typeof value === 'boolean') {
-    return 8;
-  }
-  if (typeof value === 'symbol' || typeof value === 'function') {
-    return 8;
-  }
-  if (typeof value !== 'object') {
-    return 8;
-  }
-  if (seen === undefined) {
-    seen = new WeakSet();
-  } else if (seen.has(value)) {
-    return 0;
-  }
-  seen.add(value);
-
-  if (ArrayBuffer.isView(value) || value instanceof ArrayBuffer) {
-    return 16 + value.byteLength;
-  }
-  if (Array.isArray(value)) {
-    let size = 16;
-    for (const item of value) {
-      size += estimateSize(item, seen);
+  const pending = [{ value }];
+  let size = 0;
+  while (pending.length > 0) {
+    const task = pending.pop();
+    const current = Object.hasOwn(task, 'parent') ? task.parent[task.key] : task.value;
+    if (current === null || current === undefined) {
+      continue;
     }
-    return size;
-  }
+    if (typeof current === 'string') {
+      size += 16 + Buffer.byteLength(current, 'utf8');
+      continue;
+    }
+    if (typeof current !== 'object') {
+      size += 8;
+      continue;
+    }
+    seen ??= new WeakSet();
+    if (seen.has(current)) {
+      continue;
+    }
+    seen.add(current);
+    if (ArrayBuffer.isView(current) || current instanceof ArrayBuffer) {
+      size += 16 + current.byteLength;
+      continue;
+    }
 
-  let size = 16;
-  for (const key of Object.keys(value)) {
-    size += estimateSize(key, seen) + estimateSize(value[key], seen);
+    size += 16;
+    if (Array.isArray(current)) {
+      for (let index = current.length - 1; index >= 0; index -= 1) {
+        pending.push({ parent: current, key: index });
+      }
+      continue;
+    }
+    const keys = Object.keys(current);
+    for (let index = keys.length - 1; index >= 0; index -= 1) {
+      pending.push({ parent: current, key: keys[index] });
+      pending.push({ value: keys[index] });
+    }
   }
   return size;
 }

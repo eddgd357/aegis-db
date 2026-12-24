@@ -26,6 +26,8 @@ import { VersionSet, sstableFileName } from './versionset.mjs';
 import {
   WALReader,
   WALWriter,
+  BLOCK_SIZE,
+  HEADER_SIZE,
   decodeRecord,
   encodeBatch,
   encodeDelete,
@@ -36,8 +38,15 @@ import { assertOptions, syncDirectory, toBytes } from '../common/utils.mjs';
 const DEFAULT_WRITE_BUFFER_SIZE = 4 * 1024 * 1024;
 const DEFAULT_BLOCK_CACHE_SIZE = 8 * 1024 * 1024;
 const DEFAULT_MAX_WAL_SIZE = 64 * 1024 * 1024;
+const DEFAULT_MAX_WAL_RECORD_SIZE = 64 * 1024 * 1024;
 const WAL_PATTERN = /^(\d+)\.(?:wal|log)$/i;
 const TRANSACTION_WRITE = Symbol('transactionWrite');
+const CDC_OUTBOX_PREFIX = Buffer.from('\0__aegis_cdc_outbox__:');
+
+/** @param {Buffer} key @returns {boolean} */
+function isCDCOutboxKey(key) {
+  return key.subarray(0, CDC_OUTBOX_PREFIX.length).equals(CDC_OUTBOX_PREFIX);
+}
 
 /** @typedef {string | Uint8Array} UserKey */
 /** @typedef {string | Uint8Array} UserValue */
@@ -147,6 +156,28 @@ export class LSMStore {
         && (!Number.isSafeInteger(this.maxWalSize) || this.maxWalSize < 1))) {
       throw new RangeError('maxWalSize must be a positive safe integer or Infinity');
     }
+    this.maxWalRecordSize = options.maxWalRecordSize ?? DEFAULT_MAX_WAL_RECORD_SIZE;
+    if (this.maxWalRecordSize !== Number.POSITIVE_INFINITY
+      && (!Number.isSafeInteger(this.maxWalRecordSize) || this.maxWalRecordSize < 1)) {
+      throw new RangeError('maxWalRecordSize must be a positive safe integer or Infinity');
+    }
+    const framedRecordSize = this.maxWalRecordSize === Number.POSITIVE_INFINITY
+      ? Number.POSITIVE_INFINITY
+      : this.maxWalRecordSize
+        + Math.ceil(this.maxWalRecordSize / (BLOCK_SIZE - HEADER_SIZE)) * HEADER_SIZE
+        + BLOCK_SIZE;
+    const defaultReadLimit = this.maxWalSize === Number.POSITIVE_INFINITY
+      || framedRecordSize === Number.POSITIVE_INFINITY
+      ? Number.POSITIVE_INFINITY
+      : Math.max(256 * 1024 * 1024, Math.min(
+        Number.MAX_SAFE_INTEGER,
+        this.maxWalSize + framedRecordSize,
+      ));
+    this.maxWalReadFileSize = options.maxWalReadFileSize ?? defaultReadLimit;
+    if (this.maxWalReadFileSize !== Number.POSITIVE_INFINITY
+      && (!Number.isSafeInteger(this.maxWalReadFileSize) || this.maxWalReadFileSize < 1)) {
+      throw new RangeError('maxWalReadFileSize must be a positive safe integer or Infinity');
+    }
     const cacheSize = options.blockCacheSize
       ?? options.cacheSize
       ?? DEFAULT_BLOCK_CACHE_SIZE;
@@ -195,6 +226,7 @@ export class LSMStore {
     this._closePromise = null;
     this._lockHandle = null;
     this._lockToken = randomUUID();
+    this._lockReleaseFailed = false;
     this._writeTail = Promise.resolve();
     this._groupCommitQueue = [];
     this._groupCommitScheduled = false;
@@ -282,7 +314,7 @@ export class LSMStore {
       let reclaim = false;
       if (owner?.pid === process.pid) {
         const existing = LSMStore._processLocks.get(this.dir);
-        if (existing === undefined || existing._closed) {
+        if (existing === undefined || (existing._closed && !existing._lockReleaseFailed)) {
           reclaim = true;
         } else if (existing !== this && await existing._canRecoverAfterCrash()) {
           await existing._abortForRecovery();
@@ -305,8 +337,16 @@ export class LSMStore {
 
   async _releaseDirectoryLock() {
     const handle = this._lockHandle;
-    this._lockHandle = null;
-    await handle?.close().catch(() => undefined);
+    if (handle !== null) {
+      try {
+        await handle.close();
+      } catch (error) {
+        this._lockReleaseFailed = true;
+        throw error;
+      }
+      this._lockHandle = null;
+    }
+    this._lockReleaseFailed = false;
     const lockPath = join(this.dir, 'LOCK');
     try {
       const owner = JSON.parse(await fs.readFile(lockPath, 'utf8'));
@@ -323,7 +363,15 @@ export class LSMStore {
     }
   }
 
+  _walReader(path) {
+    return new WALReader(path, {
+      maxFileSize: this.maxWalReadFileSize,
+      maxRecordSize: this.maxWalRecordSize,
+    });
+  }
+
   async _canRecoverAfterCrash() {
+    if (this._lockReleaseFailed) return false;
     if (this._closed || this._closing || this.wal?.closed) {
       return true;
     }
@@ -339,7 +387,7 @@ export class LSMStore {
         }
         throw error;
       }
-      const result = await new WALReader(this.wal.path).readAll();
+      const result = await this._walReader(this.wal.path).readAll();
       if (result.diagnostics.reason !== null) {
         return true;
       }
@@ -397,7 +445,7 @@ export class LSMStore {
         });
       }
       const path = join(this.dir, segment.name);
-      const reader = new WALReader(path);
+      const reader = this._walReader(path);
       const records = await reader.readAll();
       this._walDiagnostics.push({ path, ...records.diagnostics });
       if (records.diagnostics.reason !== null) {
@@ -438,6 +486,7 @@ export class LSMStore {
     this.wal = new WALWriter(activePath, {
       syncOnWrite: this.syncOnWrite,
       maxFileSize: this.maxWalSize,
+      maxRecordSize: this.maxWalRecordSize,
     });
     await this.wal.open();
 
@@ -698,7 +747,7 @@ export class LSMStore {
         this._metrics.walBytesWritten += result.bytesWritten;
         if (this.syncOnWrite) this._metrics.walFsyncs += 1;
         if (options.transactionId === undefined || options.transactionId === null) {
-          this.transactions._publish(final, sequence);
+          this.transactions._publish(final.filter((operation) => !isCDCOutboxKey(operation.key)), sequence);
         }
         if (this.memTables.shouldFlush() || this.wal.shouldRotate) {
           try {
@@ -761,7 +810,7 @@ export class LSMStore {
         this._metrics.operations += item.final.length;
         totalBytes += results[index].bytesWritten;
         if (item.options.transactionId === undefined || item.options.transactionId === null) {
-          this.transactions._publish(item.final, sequence);
+          this.transactions._publish(item.final.filter((operation) => !isCDCOutboxKey(operation.key)), sequence);
         }
       }
       this._metrics.walBytesWritten += totalBytes;
@@ -840,7 +889,15 @@ export class LSMStore {
    *   reverse?: boolean, prefix?: UserKey }} [options]
    * @returns {AsyncGenerator<StoreEntry, void, undefined>}
    */
-  async *scan(startKey, endKey, options = {}) {
+  scan(startKey, endKey, options = {}) {
+    return this._scan(startKey, endKey, options, false);
+  }
+
+  _scanInternal(startKey, endKey, options = {}) {
+    return this._scan(startKey, endKey, options, true);
+  }
+
+  async *_scan(startKey, endKey, options = {}, includeInternal = false) {
     this._requireOpen();
     if (typeof options === 'number') {
       options = { snapshotSeq: options };
@@ -921,6 +978,7 @@ export class LSMStore {
           continue;
         }
         visibleFound = true;
+        if (!includeInternal && isCDCOutboxKey(currentKey)) continue;
         const startOrder = start === null ? null : compareKeys(currentKey, start);
         const endOrder = end === null ? null : compareKeys(currentKey, end);
         const afterStart = startOrder === null || startOrder > 0 || (inclusiveStart && startOrder === 0);
@@ -1184,7 +1242,7 @@ export class LSMStore {
     this._closing = true;
     this._stopBackgroundSchedulers();
     const draining = this._drainWrites();
-    this._closePromise = (async () => {
+    const closing = (async () => {
       let firstError = null;
       try {
         await draining;
@@ -1220,14 +1278,20 @@ export class LSMStore {
       } catch (error) {
         firstError ??= error;
       }
-      if (LSMStore._processLocks.get(this.dir) === this) {
+      if (this._lockHandle === null && LSMStore._processLocks.get(this.dir) === this) {
         LSMStore._processLocks.delete(this.dir);
       }
       if (firstError !== null) {
         throw firstError;
       }
     })();
-    return this._closePromise;
+    this._closePromise = closing;
+    try {
+      return await closing;
+    } catch (error) {
+      if (this._closePromise === closing) this._closePromise = null;
+      throw error;
+    }
   }
 }
 

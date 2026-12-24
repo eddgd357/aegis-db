@@ -3,6 +3,16 @@
     "version":  "0.1.0",
     "description":  "Zero-dependency Node.js 24 embedded LSM KV, Time-Series DB, SQL/PromQL Query Engine, Raft Consensus Simulator, and RESP/HTTP Server",
     "type":  "module",
+    "main":  "./src/engine/index.mjs",
+    "exports":  {
+                    ".":  "./src/engine/index.mjs",
+                    "./storage":  "./src/storage/index.mjs",
+                    "./tsdb":  "./src/tsdb/index.mjs",
+                    "./query":  "./src/query/executor.mjs",
+                    "./security":  "./src/security/rbac.mjs",
+                    "./server":  "./src/server/http-server.mjs",
+                    "./ops":  "./src/ops/backup.mjs"
+                },
     "engines":  {
                     "node":  "\u003e=24.0.0"
                 },

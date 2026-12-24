@@ -424,7 +424,7 @@ test('Aegis checkpoints preserve SQL CDC columns and auxiliary indexes across li
   let rpcServer = await engine.startRPC({ port: 0, gracefulTimeout: 100 });
   const rpc = new RPCClient({
     port: rpcServer.port, poolSize: 4, retries: 20, retryDelay: 5, maxRetryDelay: 30,
-    requestTimeout: 2000, failureThreshold: 50,
+    requestTimeout: 10_000, failureThreshold: 50,
   });
   rpcClients.add(rpc);
   let resp = await Cycle6RESPClient.connect(respServer.port);

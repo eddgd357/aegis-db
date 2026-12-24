@@ -1,6 +1,8 @@
 # AegisDB Internals
 
-This guide is derived from the implementation in `src/`. Unless stated otherwise, multibyte integers in storage framing are **little-endian**; TSDB chunk, posting-list, and block-index metadata use **big-endian**. CRC fields contain unsigned 32-bit values. `varint` below means unsigned base-128 LEB128: seven payload bits per byte and bit 7 as the continuation flag. WAL and SSTable varints accept at most ten bytes and require exact JavaScript safe-integer results.
+This guide is derived from the implementation in `src/`. The tree contains 97 `.mjs` modules across 18 directories: 61 top-level modules and 36 internal modules. Stable facades delegate to `src/query/optimizer/`, `src/query/executor/`, and `src/tsdb/compression/` without changing their public APIs or binary formats. The current full-suite verification is 1223/1223 passing tests with zero failures, cancellation, or skips.
+
+Unless stated otherwise, multibyte integers in storage framing are **little-endian**; TSDB chunk, posting-list, and block-index metadata use **big-endian**. CRC fields contain unsigned 32-bit values. `varint` below means unsigned base-128 LEB128: seven payload bits per byte and bit 7 as the continuation flag. WAL and SSTable varints accept at most ten bytes and require exact JavaScript safe-integer results.
 
 ## LSM write-ahead log
 
@@ -311,3 +313,36 @@ flowchart LR
 ```
 
 Evaluation time is milliseconds internally. Instant output values are `[seconds, stringValue]`; range output series contain `metric` and `values`. Range-vector functions operate on timestamp-sorted samples, while vector matching derives keys from `on`/`ignoring` and adds `group_left`/`group_right` include labels.
+
+### CTE materialization and window execution
+
+`src/query/executor/select.mjs` copies the visible CTE map for each SELECT scope and materializes definitions in declaration order. Later definitions can consume earlier relations, nested scopes can shadow names, and a copied outer map prevents nested declarations from leaking into their caller. Declared CTE column lists rename the public relation schema after arity validation. The planner emits `CteRef`; physical EXPLAIN labels the materialized relation scan `CteScan`.
+
+`src/query/executor/operators/window.mjs` sorts each partition by its window ordering and precomputes peer groups. Ranking functions use those peer boundaries; aggregate windows support ROWS, GROUPS, and RANGE frames with NULL-aware aggregate state. Ordered cumulative frames fold each newly entering row once and publish at row or peer-group boundaries. Offset RANGE bounds use binary search. Empty OVER is one all-row partition, while ORDER BY without an explicit aggregate frame defaults to RANGE through the current peer group.
+
+## OpenAPI and RESP Stream internals
+
+`src/server/http-server.mjs` owns a deterministic built-in OpenAPI `3.1.0` document with JSON Schema 2020-12 dialect metadata. `GET /openapi.json` returns that document through the normal JSON/CORS path and follows the dashboard authentication policy. Path templates, methods, parameters, bodies, responses, local component references, and Bearer security are declared statically, so serving discovery performs no runtime source scanning and generates no files.
+
+RESP Streams in `src/server/resp-server.mjs` use ordered `(milliseconds, sequence)` pairs with unsigned 64-bit components. Automatic IDs remain strictly above the durable last ID even when the injected clock moves backward; explicit IDs must also exceed it. Entries, binary-safe field/value arrays, expiration, and the last ID occupy the same JSON+base64 record in `LSMStore`, so one store write persists each mutation. Range commands apply inclusive or `(id`-exclusive bounds and optional counts. XREAD filters strictly after each supplied ID from a snapshot and omits empty streams; deleting every entry deliberately retains the last ID for subsequent monotonic allocation.
+
+## Key rotation and DEK rewrapping
+
+`src/security/envelope-crypto.mjs` keeps versioned 32-byte keys in `KeyRing`. Rotation adds and activates a version without deleting historical versions. Encryption records the active key ID in the existing authenticated AES-256-GCM envelope; decryption selects the envelope's version and authenticates the context before releasing plaintext. Legacy single-key envelopes remain compatible with an equivalent ring.
+
+Data-encryption keys are wrapped under the separate `aegis-db/dek-wrap/v1` context. `rewrapKey()` authenticates and unwraps only the DEK with the source key/ring, then wraps that same DEK with the destination version. Payload envelopes encrypted by the DEK therefore remain byte-for-byte unchanged. `verifyKeyRotation()` requires a nonempty collection in which every historical and current envelope decrypts. A non-active retired key is denied for encryption, decryption, export, unwrapping, and reactivation; old wrapped DEKs must be rewrapped before retiring their wrapping key.
+
+## BM25 phrase positions and safe highlights
+
+`src/search/bm25-index.mjs` stores analyzed token positions in each document posting. A phrase starts at each position of its first analyzed term and requires every later term at `firstPosition + termPosition - basePosition`. This preserves stopword gaps, repetitions, stemming, and ordered adjacency while phrase frequency contributes to BM25 ranking. `searchPhrase()` treats operators and fuzzy suffixes as literal phrase text.
+
+Snippet generation works in Unicode code points, anchors on a real phrase occurrence when available, and does not split surrogate pairs. Source fragments are HTML-escaped before an allowlisted paired highlight element is inserted. The 180-code-point default excerpt bound excludes markup and ellipses. Positions and analyzed document state are serialized with the index so phrases, snippets, and ranking survive reopen.
+
+## Vector benchmark methodology
+
+`benchmarks/vector-bench.mjs` generates seeded Float32 vectors and compares HNSW against exact brute-force kNN for 8D, 32D, and 128D cosine, L2, and dot scenarios. Quick mode uses 350 vectors, 32 measured queries, four warmups, `M=16`, `efConstruction=160`, and `efSearch=100`; full mode uses 3,000 vectors, 200 queries, 20 warmups, `efConstruction=200`, and `efSearch=120`. Recall@10 is the mean intersection with exact top-10 IDs. Search timings exclude generation, construction, warmups, and snapshots. Every scenario also saves, reloads, and verifies an HNSW snapshot. The checked-in quick matrix and raw numbers are in [the vector report](../benchmarks/VECTOR_REPORT.md).
+
+## Runnable example data flows
+
+- [IoT telemetry](../examples/iot-telemetry/README.md) treats WAL-backed LSM records as authoritative for raw samples, rollup checkpoints, and alert timestamps. Completed buckets are rebuilt after late samples, TSDB retention tiers apply resolution-specific lifetimes, and the HTTP layer delegates ingestion, raw/PromQL queries, maintenance, and alerts to `TelemetryService` without background timers.
+- [Semantic notes](../examples/semantic-notes/README.md) writes each note to WAL-backed LSM before updating BM25 and HNSW. Reopen rebuilds both indexes from those records. Deterministic signed feature hashing over normalized Unicode character n-grams supplies local vectors; reciprocal rank fusion combines keyword and vector rankings without an external model or API.

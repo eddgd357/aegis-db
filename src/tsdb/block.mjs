@@ -26,6 +26,14 @@ function safeInteger(value, name) {
   return value;
 }
 
+/** @param {unknown} value @returns {number} */
+function finiteSampleValue(value) {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new RangeError('decoded sample value must be a finite number');
+  }
+  return value;
+}
+
 /** @param {unknown} value @param {string} name @returns {number} */
 function nonNegativeInteger(value, name) {
   safeInteger(value, name);
@@ -360,7 +368,7 @@ export class PersistentBlock {
       const decoder = new GorillaChunkDecoder(bytes);
       const samples = decoder.decode().map((sample) => ({
         timestamp: safeInteger(sample.timestamp, 'decoded sample timestamp'),
-        value: sample.value,
+        value: finiteSampleValue(sample.value),
       }));
       series.push({ labels, samples });
     }

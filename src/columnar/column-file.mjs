@@ -19,6 +19,7 @@ const PAGE_HEADER_SIZE = 24;
 const FOOTER_SIZE = 32;
 const FORMAT_VERSION = 1;
 const MAX_UINT32 = 0xffffffff;
+const MAX_METADATA_BYTES = 64 * 1024 * 1024;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
 const ENCODING_IDS = Object.freeze({ plain: 1, rle: 2, dictionary: 3, delta: 4 });
@@ -228,7 +229,8 @@ function comparisonMayMatch(zoneMap, op, value, rowCount) {
   if (op === 'in' || op === 'not in') {
     const values = value;
     if (op === 'in') return values.some((candidate) => comparisonMayMatch(zoneMap, '=', candidate, rowCount));
-    if (zoneMap.nullCount === 0 && zoneMap.min !== null && compareValues(zoneMap.min, zoneMap.max) === 0
+    if (zoneMap.nullCount === 0 && zoneMap.hasNaN !== true && zoneMap.min !== null
+      && compareValues(zoneMap.min, zoneMap.max) === 0
       && values.some((candidate) => compareValues(zoneMap.min, candidate) === 0)) return false;
     return true;
   }
@@ -251,7 +253,7 @@ function comparisonMayMatch(zoneMap, op, value, rowCount) {
 function normalizeOperator(operator) {
   if (typeof operator !== 'string') throw new TypeError('predicate operator must be a string');
   const normalized = operator.toLocaleLowerCase('en-US').replaceAll('_', ' ').replace(/\s+/g, ' ').trim();
-  const operators = {
+  const operators = Object.assign(Object.create(null), {
     '=': '=', '==': '=', eq: '=', '$eq': '=',
     '!=': '!=', '<>': '!=', ne: '!=', '$ne': '!=',
     '<': '<', lt: '<', '$lt': '<',
@@ -261,7 +263,7 @@ function normalizeOperator(operator) {
     in: 'in', $in: 'in', 'not in': 'not in', $nin: 'not in',
     'is null': 'is null', isnull: 'is null', $isnull: 'is null',
     'is not null': 'is not null', notnull: 'is not null', $notnull: 'is not null',
-  };
+  });
   const result = operators[normalized];
   if (result === undefined) throw new RangeError(`unsupported predicate operator: ${operator}`);
   return result;
@@ -455,8 +457,15 @@ function inspectRowGroup(rowGroup, predicate, blooms) {
       blooms.set(key, filter);
     }
     const type = rowGroup.columnTypes?.[predicate.column];
-    if (type !== undefined && !filter.mightContain(bloomKey(predicate.value, type))) {
-      return { matches: false, reason: 'bloom', column: predicate.column };
+    if (type !== undefined) {
+      let key;
+      try {
+        key = bloomKey(predicate.value, type);
+      } catch (error) {
+        if (!(error instanceof TypeError) && !(error instanceof RangeError)) throw error;
+        return { matches: true, reason: null };
+      }
+      if (!filter.mightContain(key)) return { matches: false, reason: 'bloom', column: predicate.column };
     }
   }
   return { matches: true, reason: null };
@@ -826,6 +835,17 @@ function validateMetadata(metadata, fileSize, metadataOffset) {
   return { ...metadata, schema };
 }
 
+/** @param {string[]} columns @param {Record<string, any[]>} decoded @param {number} index */
+function materializeRow(columns, decoded, index) {
+  const row = {};
+  for (const name of columns) {
+    const value = decoded[name][index];
+    if (name === '__proto__') Object.defineProperty(row, name, { value, enumerable: true, configurable: true, writable: true });
+    else row[name] = value;
+  }
+  return row;
+}
+
 export class ColumnFileReader {
   /** @param {string} filePath @returns {Promise<ColumnFileReader>} */
   static async open(filePath) {
@@ -858,6 +878,9 @@ export class ColumnFileReader {
       if (metadataOffset < FILE_HEADER_SIZE || metadataOffset > footerOffset - metadataLength
         || metadataOffset + metadataLength !== footerOffset) {
         throw new ColumnFileFormatError('invalid metadata bounds');
+      }
+      if (metadataLength > MAX_METADATA_BYTES) {
+        throw new ColumnFileFormatError('column file metadata exceeds the 64 MiB limit');
       }
       const metadataBytes = await readExact(file, metadataOffset, metadataLength);
       const expectedMetadataCrc = viewAt(footer).getUint32(12, true);
@@ -1054,7 +1077,9 @@ export class ColumnFileReader {
     const group = this._metadata.rowGroups[index];
     const decoded = Object.create(null);
     for (const name of selected) decoded[name] = await this._readColumn(group, name);
-    return Array.from({ length: group.rowCount }, (_unused, row) => Object.fromEntries(selected.map((name) => [name, decoded[name][row]])));
+    const rows = new Array(group.rowCount);
+    for (let index = 0; index < group.rowCount; index += 1) rows[index] = materializeRow(selected, decoded, index);
+    return rows;
   }
 
   /** @param {string} name @returns {Promise<any[]>} */
@@ -1133,13 +1158,7 @@ export class ColumnFileReader {
           continue;
         }
         if (output.length >= limit) break;
-        const row = {};
-        for (const name of selected) {
-          const value = decoded[name][index];
-          if (name === '__proto__') Object.defineProperty(row, name, { value, enumerable: true, configurable: true, writable: true });
-          else row[name] = value;
-        }
-        output.push(row);
+        output.push(materializeRow(selected, decoded, index));
       }
     }
     this._stats.rowsReturned += output.length;

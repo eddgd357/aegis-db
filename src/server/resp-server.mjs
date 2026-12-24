@@ -19,6 +19,8 @@ const INTEGER_ERROR = 'ERR value is not an integer or out of range';
 const FLOAT_ERROR = 'ERR value is not a valid float';
 const MIN_INTEGER = -(2n ** 63n);
 const MAX_INTEGER = 2n ** 63n - 1n;
+const MAX_STREAM_COMPONENT = 2n ** 64n - 1n;
+const STREAM_ID_ERROR = 'ERR Invalid stream ID specified as stream command argument';
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_FRAME_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_QUEUED_COMMANDS = 10_000;
@@ -26,12 +28,12 @@ const DEFAULT_MAX_WRITE_BUFFER_BYTES = 64 * 1024 * 1024;
 const READ_COMMANDS = new Set([
   'GET', 'MGET', 'EXISTS', 'STRLEN', 'TTL', 'HGET', 'HMGET', 'HGETALL',
   'HEXISTS', 'HLEN', 'LLEN', 'LRANGE', 'ZSCORE', 'ZCARD', 'ZRANGE',
-  'ZREVRANGE', 'ZRANGEBYSCORE',
+  'ZREVRANGE', 'ZRANGEBYSCORE', 'XLEN', 'XRANGE', 'XREVRANGE', 'XREAD',
 ]);
 const WRITE_COMMANDS = new Set([
   'SET', 'MSET', 'DEL', 'INCR', 'INCRBY', 'DECR', 'DECRBY', 'APPEND',
   'EXPIRE', 'PERSIST', 'HSET', 'HDEL', 'LPUSH', 'RPUSH', 'LPOP', 'RPOP',
-  'ZADD', 'ZREM',
+  'ZADD', 'ZREM', 'XADD', 'XDEL',
 ]);
 
 const COMMAND_NAMES = [
@@ -41,6 +43,7 @@ const COMMAND_NAMES = [
   'HSET', 'HGET', 'HMGET', 'HGETALL', 'HDEL', 'HEXISTS', 'HLEN',
   'LPUSH', 'RPUSH', 'LPOP', 'RPOP', 'LLEN', 'LRANGE',
   'ZADD', 'ZREM', 'ZSCORE', 'ZRANGE', 'ZREVRANGE', 'ZCARD', 'ZRANGEBYSCORE',
+  'XADD', 'XLEN', 'XRANGE', 'XREVRANGE', 'XREAD', 'XDEL',
   'SUBSCRIBE', 'UNSUBSCRIBE', 'PUBLISH', 'PSUBSCRIBE', 'PUNSUBSCRIBE',
   'MULTI', 'EXEC', 'DISCARD',
 ];
@@ -69,6 +72,74 @@ function integer(value) {
   const result = BigInt(text);
   if (result < MIN_INTEGER || result > MAX_INTEGER) throw new CommandError(INTEGER_ERROR);
   return result;
+}
+
+/**
+ * @typedef {{ ms: bigint, seq: bigint }} StreamID
+ * @typedef {{ id: StreamID, exclusive: boolean }} StreamBound
+ */
+
+/** @param {Buffer | string} value @param {bigint | null} [defaultSequence] @returns {StreamID} */
+function parseStreamID(value, defaultSequence = null) {
+  const match = /^(\d+)(?:-(\d+))?$/.exec(value.toString());
+  if (match === null || (match[2] === undefined && defaultSequence === null)) {
+    throw new CommandError(STREAM_ID_ERROR);
+  }
+  const ms = BigInt(match[1]);
+  const seq = match[2] === undefined ? defaultSequence : BigInt(match[2]);
+  if (ms > MAX_STREAM_COMPONENT || seq > MAX_STREAM_COMPONENT) {
+    throw new CommandError(STREAM_ID_ERROR);
+  }
+  return { ms, seq };
+}
+
+/** @param {StreamID} left @param {StreamID} right */
+function compareStreamIDs(left, right) {
+  return left.ms < right.ms ? -1 : left.ms > right.ms ? 1
+    : left.seq < right.seq ? -1 : left.seq > right.seq ? 1 : 0;
+}
+
+/** @param {StreamID} id */
+function formatStreamID(id) {
+  return `${id.ms}-${id.seq}`;
+}
+
+/** @param {StreamID | null} last @param {number} now @returns {StreamID} */
+function nextStreamID(last, now) {
+  if (!Number.isSafeInteger(now) || now < 0) {
+    throw new CommandError('ERR Unable to generate a stream ID from the current time');
+  }
+  const milliseconds = BigInt(now);
+  if (last === null || milliseconds > last.ms) {
+    return { ms: milliseconds, seq: milliseconds === 0n ? 1n : 0n };
+  }
+  if (last.seq === MAX_STREAM_COMPONENT) {
+    if (last.ms === MAX_STREAM_COMPONENT) throw new CommandError('ERR Stream ID space exhausted');
+    return { ms: last.ms + 1n, seq: 0n };
+  }
+  return { ms: last.ms, seq: last.seq + 1n };
+}
+
+/** @param {Buffer} value @param {bigint} defaultSequence @returns {StreamBound} */
+function parseStreamBound(value, defaultSequence) {
+  let text = value.toString();
+  const exclusive = text.startsWith('(');
+  if (exclusive) text = text.slice(1);
+  let id;
+  if (text === '-') id = { ms: 0n, seq: 0n };
+  else if (text === '+') id = { ms: MAX_STREAM_COMPONENT, seq: MAX_STREAM_COMPONENT };
+  else id = parseStreamID(text, defaultSequence);
+  return { id, exclusive };
+}
+
+/** @param {Buffer} value @param {boolean} allowZero */
+function streamCount(value, allowZero) {
+  const result = integer(value);
+  if (result > BigInt(Number.MAX_SAFE_INTEGER)) throw new CommandError(INTEGER_ERROR);
+  if (result < 0n || (!allowZero && result === 0n)) {
+    throw new CommandError(`ERR COUNT must be ${allowZero ? '>= 0' : '> 0'}`);
+  }
+  return Number(result);
 }
 
 /** @param {Buffer} value */
@@ -178,6 +249,12 @@ export function globMatch(pattern, value) {
 function commandKeys(command, args) {
   if (command === 'MGET' || command === 'DEL') return args.slice(1);
   if (command === 'MSET') return args.slice(1).filter((_value, index) => index % 2 === 0);
+  if (command === 'XREAD') {
+    const streams = args.findIndex((arg, index) => index > 0 && arg.toString().toUpperCase() === 'STREAMS');
+    if (streams < 0) return [];
+    const operands = args.slice(streams + 1);
+    return operands.slice(0, Math.floor(operands.length / 2));
+  }
   return args[1] === undefined ? [] : [args[1]];
 }
 
@@ -455,7 +532,7 @@ export class RESPServer {
     let record;
     try {
       record = JSON.parse(raw.toString('utf8'));
-      if (record?.v !== 1 || !['s', 'h', 'l', 'z'].includes(record.t)) throw new Error('invalid');
+      if (record?.v !== 1 || !['s', 'h', 'l', 'z', 'x'].includes(record.t)) throw new Error('invalid');
     } catch {
       throw new CommandError('ERR Corrupt database value');
     }
@@ -518,6 +595,49 @@ export class RESPServer {
     };
   }
 
+  _streamState(record) {
+    try {
+      if (!Array.isArray(record.d)) throw new Error('invalid stream entries');
+      let previous = null;
+      const entries = record.d.map((stored) => {
+        if (!Array.isArray(stored) || stored.length !== 2
+          || !Array.isArray(stored[1]) || stored[1].length % 2 !== 0) {
+          throw new Error('invalid stream entry');
+        }
+        const id = parseStreamID(stored[0]);
+        if (previous !== null && compareStreamIDs(previous, id) >= 0) {
+          throw new Error('unordered stream entries');
+        }
+        previous = id;
+        return { id, fields: stored[1].map((value) => Buffer.from(value, 'base64')) };
+      });
+      const last = parseStreamID(record.l);
+      if (previous !== null && compareStreamIDs(previous, last) > 0) {
+        throw new Error('invalid last stream ID');
+      }
+      return { entries, last };
+    } catch {
+      throw new CommandError('ERR Corrupt database stream');
+    }
+  }
+
+  _streamRecord(state, expiresAt = null) {
+    return {
+      v: 1,
+      t: 'x',
+      e: expiresAt,
+      l: formatStreamID(state.last),
+      d: state.entries.map((entry) => [
+        formatStreamID(entry.id),
+        entry.fields.map((value) => value.toString('base64')),
+      ]),
+    };
+  }
+
+  _streamEntryValue(entry) {
+    return [Buffer.from(formatStreamID(entry.id)), entry.fields];
+  }
+
   _sortedZset(record, reverse = false) {
     const entries = this._zsetEntries(record);
     entries.sort((left, right) => left.score - right.score || Buffer.compare(left.member, right.member));
@@ -534,8 +654,7 @@ export class RESPServer {
   }
 
   async _authenticate(client, username, credential) {
-    let token = credential;
-    if (credential.split('.').length !== 3) token = await this.rbac.authenticate(username, credential);
+    const token = await this.rbac.authenticate(username, credential);
     const session = this.rbac.verifySession(token);
     if (session.sub !== username) throw new CommandError('ERR invalid username or password');
     client.session = session;
@@ -608,7 +727,7 @@ export class RESPServer {
         return OK;
       }
       case 'HELLO': {
-        arity(command, args, 1, 5);
+        arity(command, args, 1, 8);
         let protocol = client.protocol;
         let index = 1;
         if (args.length > 1) {
@@ -627,7 +746,7 @@ export class RESPServer {
           } else if (option === 'AUTH' && index + 2 < args.length) {
             if (this.rbac === null) throw new CommandError('ERR Client sent AUTH, but no password is set');
             await this._authenticate(client, args[index + 1].toString(), args[index + 2].toString());
-            index += 2;
+            index += 3;
           } else {
             throw new CommandError('ERR syntax error');
           }
@@ -1119,6 +1238,112 @@ export class RESPServer {
         return withScores
           ? entries.flatMap((entry) => [entry.member, Buffer.from(score(entry.score))])
           : entries.map((entry) => entry.member);
+      }
+      case 'XADD': {
+        arity(command, args, 5, Number.MAX_SAFE_INTEGER);
+        if (args.length % 2 === 0) throw new CommandError("ERR wrong number of arguments for 'xadd' command");
+        const key = args[1];
+        const requested = args[2].toString();
+        const record = await this._readRecord(key, 'x');
+        const state = record === null ? { entries: [], last: null } : this._streamState(record);
+        let id;
+        if (requested === '*') {
+          id = nextStreamID(state.last, this.now());
+        } else {
+          id = parseStreamID(requested);
+          if (id.ms === 0n && id.seq === 0n) {
+            throw new CommandError('ERR The ID specified in XADD must be greater than 0-0');
+          }
+          if (state.last !== null && compareStreamIDs(id, state.last) <= 0) {
+            throw new CommandError('ERR The ID specified in XADD is equal or smaller than the target stream top item');
+          }
+        }
+        state.entries.push({ id, fields: args.slice(3) });
+        state.last = id;
+        await this._writeRecord(key, this._streamRecord(state, record?.e ?? null));
+        return Buffer.from(formatStreamID(id));
+      }
+      case 'XLEN': {
+        arity(command, args, 2);
+        const record = await this._readRecord(args[1], 'x');
+        return record === null ? 0 : this._streamState(record).entries.length;
+      }
+      case 'XRANGE':
+      case 'XREVRANGE': {
+        arity(command, args, 4, 6);
+        if (args.length !== 4 && args.length !== 6) throw new CommandError('ERR syntax error');
+        let count = Number.MAX_SAFE_INTEGER;
+        if (args.length === 6) {
+          if (args[4].toString().toUpperCase() !== 'COUNT') throw new CommandError('ERR syntax error');
+          count = streamCount(args[5], true);
+        }
+        const maximum = parseStreamBound(command === 'XRANGE' ? args[3] : args[2], MAX_STREAM_COMPONENT);
+        const minimum = parseStreamBound(command === 'XRANGE' ? args[2] : args[3], 0n);
+        const record = await this._readRecord(args[1], 'x');
+        if (record === null || count === 0) return [];
+        const entries = this._streamState(record).entries.filter((entry) => {
+          const above = compareStreamIDs(entry.id, minimum.id);
+          const below = compareStreamIDs(entry.id, maximum.id);
+          return (minimum.exclusive ? above > 0 : above >= 0)
+            && (maximum.exclusive ? below < 0 : below <= 0);
+        });
+        if (command === 'XREVRANGE') entries.reverse();
+        return entries.slice(0, count).map((entry) => this._streamEntryValue(entry));
+      }
+      case 'XREAD': {
+        arity(command, args, 4, Number.MAX_SAFE_INTEGER);
+        let count = Number.MAX_SAFE_INTEGER;
+        let countSeen = false;
+        let streamsSeen = false;
+        let index = 1;
+        while (index < args.length) {
+          const option = args[index].toString().toUpperCase();
+          if (option === 'STREAMS') {
+            streamsSeen = true;
+            index += 1;
+            break;
+          }
+          if (option !== 'COUNT' || countSeen || index + 1 >= args.length) {
+            throw new CommandError('ERR syntax error');
+          }
+          count = streamCount(args[index + 1], false);
+          countSeen = true;
+          index += 2;
+        }
+        const operands = args.length - index;
+        if (!streamsSeen || operands === 0 || operands % 2 !== 0) {
+          throw new CommandError('ERR syntax error');
+        }
+        const keyCount = operands / 2;
+        const keys = args.slice(index, index + keyCount);
+        const ids = args.slice(index + keyCount).map((value) => parseStreamID(value, 0n));
+        const results = [];
+        for (let stream = 0; stream < keyCount; stream += 1) {
+          const record = await this._readRecord(keys[stream], 'x');
+          if (record === null) continue;
+          const entries = this._streamState(record).entries
+            .filter((entry) => compareStreamIDs(entry.id, ids[stream]) > 0)
+            .slice(0, count)
+            .map((entry) => this._streamEntryValue(entry));
+          if (entries.length > 0) results.push([keys[stream], entries]);
+        }
+        if (results.length === 0) return null;
+        return client.protocol === 3 ? new Map(results) : results;
+      }
+      case 'XDEL': {
+        arity(command, args, 3, Number.MAX_SAFE_INTEGER);
+        const ids = args.slice(2).map((value) => formatStreamID(parseStreamID(value, 0n)));
+        const record = await this._readRecord(args[1], 'x');
+        if (record === null) return 0;
+        const state = this._streamState(record);
+        const deleted = new Set(ids);
+        const retained = state.entries.filter((entry) => !deleted.has(formatStreamID(entry.id)));
+        const removed = state.entries.length - retained.length;
+        if (removed > 0) {
+          state.entries = retained;
+          await this._writeRecord(args[1], this._streamRecord(state, record.e));
+        }
+        return removed;
       }
       case 'SUBSCRIBE':
       case 'PSUBSCRIBE': {

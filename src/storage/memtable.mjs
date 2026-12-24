@@ -375,6 +375,9 @@ export class MemTableManager {
     if (table.refCount === 0) {
       throw new Error('Cannot queue an unreferenced MemTable');
     }
+    if (table.id >= Number.MAX_SAFE_INTEGER) {
+      throw new RangeError('MemTable id space is exhausted');
+    }
     if (this._immutables.includes(table) || table === this.active) {
       throw new Error('MemTable is already managed');
     }

@@ -1,0 +1,320 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-12-24T01:10:37.494Z",
+  "mode": "quick",
+  "seed": 714261,
+  "environment": {
+    "node": "v24.18.0",
+    "platform": "win32",
+    "arch": "x64"
+  },
+  "configuration": {
+    "dimensions": [
+      8,
+      32,
+      128
+    ],
+    "metrics": [
+      "cosine",
+      "l2",
+      "dot"
+    ],
+    "vectorCount": 350,
+    "queryCount": 32,
+    "warmupCount": 4,
+    "M": 16,
+    "efConstruction": 160,
+    "efSearch": 100,
+    "k": 10
+  },
+  "scenarios": [
+    {
+      "dimension": 8,
+      "metric": "cosine",
+      "seed": 714261,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 28.662200000000002,
+        "searchQps": 11718.17782334837,
+        "p50Ms": 0.0701000000000036,
+        "p95Ms": 0.1739999999999995,
+        "p99Ms": 0.31220000000000425,
+        "maxLatencyMs": 0.31220000000000425,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 18025.122514504143,
+        "p50Ms": 0.04260000000000019,
+        "p95Ms": 0.1208999999999989,
+        "p99Ms": 0.19249999999999545,
+        "maxLatencyMs": 0.19249999999999545,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 98408,
+        "saveTimeMs": 7.886700000000005,
+        "loadTimeMs": 2.90209999999999,
+        "verified": true
+      }
+    },
+    {
+      "dimension": 8,
+      "metric": "l2",
+      "seed": 2655150030,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 25.09320000000001,
+        "searchQps": 24632.437841583524,
+        "p50Ms": 0.039400000000000546,
+        "p95Ms": 0.05459999999999354,
+        "p99Ms": 0.05509999999999593,
+        "maxLatencyMs": 0.05509999999999593,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 23161.551823972346,
+        "p50Ms": 0.03979999999999961,
+        "p95Ms": 0.04779999999999518,
+        "p99Ms": 0.13509999999999422,
+        "maxLatencyMs": 0.13509999999999422,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 97631,
+        "saveTimeMs": 4.965299999999999,
+        "loadTimeMs": 1.484099999999998,
+        "verified": true
+      }
+    },
+    {
+      "dimension": 8,
+      "metric": "dot",
+      "seed": 1014618503,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 19.122800000000012,
+        "searchQps": 25250.532628423647,
+        "p50Ms": 0.03720000000001278,
+        "p95Ms": 0.045199999999994134,
+        "p99Ms": 0.106899999999996,
+        "maxLatencyMs": 0.106899999999996,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 25354.567783851664,
+        "p50Ms": 0.037800000000004275,
+        "p95Ms": 0.044999999999987494,
+        "p99Ms": 0.07549999999997681,
+        "maxLatencyMs": 0.07549999999997681,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 97400,
+        "saveTimeMs": 5.444999999999993,
+        "loadTimeMs": 1.3773000000000195,
+        "verified": true
+      }
+    },
+    {
+      "dimension": 32,
+      "metric": "cosine",
+      "seed": 3669054272,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 23.016700000000014,
+        "searchQps": 18555.027252695563,
+        "p50Ms": 0.05379999999999541,
+        "p95Ms": 0.056000000000011596,
+        "p99Ms": 0.0636000000000081,
+        "maxLatencyMs": 0.0636000000000081,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 20291.69308814243,
+        "p50Ms": 0.047100000000000364,
+        "p95Ms": 0.04970000000000141,
+        "p99Ms": 0.11369999999999436,
+        "maxLatencyMs": 0.11369999999999436,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 272584,
+        "saveTimeMs": 7.048400000000015,
+        "loadTimeMs": 2.6012000000000057,
+        "verified": true
+      }
+    },
+    {
+      "dimension": 32,
+      "metric": "l2",
+      "seed": 2028522745,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 22.734099999999984,
+        "searchQps": 19583.843329253534,
+        "p50Ms": 0.04990000000000805,
+        "p95Ms": 0.05770000000001119,
+        "p99Ms": 0.06270000000000664,
+        "maxLatencyMs": 0.06270000000000664,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 19049.886891296257,
+        "p50Ms": 0.04980000000000473,
+        "p95Ms": 0.07019999999999982,
+        "p99Ms": 0.07740000000001146,
+        "maxLatencyMs": 0.07740000000001146,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 269194,
+        "saveTimeMs": 6.732699999999994,
+        "loadTimeMs": 2.1661,
+        "verified": true
+      }
+    },
+    {
+      "dimension": 32,
+      "metric": "dot",
+      "seed": 387991218,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 19.654499999999985,
+        "searchQps": 18795.888399412466,
+        "p50Ms": 0.04980000000000473,
+        "p95Ms": 0.06459999999998445,
+        "p99Ms": 0.13539999999997576,
+        "maxLatencyMs": 0.13539999999997576,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 21340.446815605843,
+        "p50Ms": 0.04410000000001446,
+        "p95Ms": 0.0671000000000106,
+        "p99Ms": 0.10349999999999682,
+        "maxLatencyMs": 0.10349999999999682,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 271848,
+        "saveTimeMs": 5.424999999999983,
+        "loadTimeMs": 2.344699999999989,
+        "verified": true
+      }
+    },
+    {
+      "dimension": 128,
+      "metric": "cosine",
+      "seed": 3042426987,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 39.81940000000003,
+        "searchQps": 11188.028809174772,
+        "p50Ms": 0.08850000000001046,
+        "p95Ms": 0.09309999999999263,
+        "p99Ms": 0.10809999999997899,
+        "maxLatencyMs": 0.10809999999997899,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 12483.420457204991,
+        "p50Ms": 0.07549999999997681,
+        "p95Ms": 0.0817000000000121,
+        "p99Ms": 0.20499999999998408,
+        "maxLatencyMs": 0.20499999999998408,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 940833,
+        "saveTimeMs": 11.332499999999982,
+        "loadTimeMs": 4.303300000000036,
+        "verified": true
+      }
+    },
+    {
+      "dimension": 128,
+      "metric": "l2",
+      "seed": 1401895460,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 28.803999999999974,
+        "searchQps": 13939.103541403429,
+        "p50Ms": 0.07099999999996953,
+        "p95Ms": 0.07630000000000337,
+        "p99Ms": 0.08730000000002747,
+        "maxLatencyMs": 0.08730000000002747,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 16093.34138000392,
+        "p50Ms": 0.05750000000000455,
+        "p95Ms": 0.07299999999997908,
+        "p99Ms": 0.1682999999999879,
+        "maxLatencyMs": 0.1682999999999879,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 937097,
+        "saveTimeMs": 9.834099999999978,
+        "loadTimeMs": 4.366899999999987,
+        "verified": true
+      }
+    },
+    {
+      "dimension": 128,
+      "metric": "dot",
+      "seed": 4056331229,
+      "vectorCount": 350,
+      "queryCount": 32,
+      "warmupCount": 4,
+      "k": 10,
+      "hnsw": {
+        "buildTimeMs": 35.10729999999995,
+        "searchQps": 12374.801809814855,
+        "p50Ms": 0.0806999999999789,
+        "p95Ms": 0.08310000000000173,
+        "p99Ms": 0.08540000000004966,
+        "maxLatencyMs": 0.08540000000004966,
+        "recallAt10": 1
+      },
+      "exact": {
+        "searchQps": 14528.94438138488,
+        "p50Ms": 0.06870000000003529,
+        "p95Ms": 0.0695999999999799,
+        "p99Ms": 0.07139999999998281,
+        "maxLatencyMs": 0.07139999999998281,
+        "recallAt10": 1
+      },
+      "snapshot": {
+        "bytes": 940141,
+        "saveTimeMs": 9.848299999999995,
+        "loadTimeMs": 4.218099999999993,
+        "verified": true
+      }
+    }
+  ]
+}

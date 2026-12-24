@@ -23,3 +23,19 @@
 ## 4. 试玩小游戏后台示例
 运行 `node examples/game-backend/server.mjs`，具体说明见 `examples/game-backend/README.md`。
 - 已支持双方互换装备/金币、防重复扣款唯一编号、好友公会防断电保存、超时自动判离线、以及可选登录保护。
+
+## 5. 哪些写入能抗崩溃或断电
+- 显式设置 **`syncOnWrite: true`** 后，已确认的 **LSM KV** 和 **TSDB** 写入会通过 WAL 持久化，进程崩溃后可恢复；实际断电保护仍取决于操作系统和硬盘是否正确执行同步写。
+- 直接调用 **`LSMStore.open()` 默认是 `syncOnWrite: false`**，需要抗崩溃写入时必须显式设为 `true`。本项目的 **`aegis-start.mjs` 启动器已经显式设为 `true`**，并开启拼车合写。
+- 辅助索引 **BM25、Graph、HNSW、RTree** 是在 **`close()` / `checkpoint()`** 时保存。突然 `SIGKILL` 或断电可能丢失尚未 checkpoint 的辅助索引写入；重要数据应同时镜像到 WAL 持久化的 LSM，再从镜像重建。`examples/game-backend/` 就用这种方式保存好友和公会等社交状态。
+- 想安全退出启动器，请按 `Ctrl+C` 并等待“已安全退出”，让辅助索引完成保存。
+
+## 6. TLS 证书与数据目录
+- `node aegis-start.mjs --tls` 自动生成证书时，需要系统已安装并可在命令行运行 **`openssl`**。
+- 使用 **`--key 私钥文件 --cert 证书文件`** 提供现成证书时，直接读取证书，不需要 `openssl`。
+- 两种入口的 LSM 目录不同：CLI 的 **`--data ./dir`** 直接在 `./dir` 打开 LSM（TSDB 在 `./dir/tsdb`）；**`AegisEngine.open('./dir')`** 则把 LSM 放在 **`./dir/lsm`**（TSDB 同样在 `./dir/tsdb`）。迁移数据时要按实际布局选择目录。
+
+## 7. RESP、SQL 与 Raft 的实际边界
+- **RESP** 是嵌入式引擎的 **JSON+base64 兼容层**，所有命令经过**单个串行队列**。`MULTI` / `EXEC` 只是排队执行，**不是原子事务**，不提供整体回滚或全有全无语义。
+- **SQL** 每次执行**单条语句**。需要多条语句组成事务时，请使用 JavaScript MVCC API：`beginTransaction()`、事务内读写，以及 `commit()` / `rollback()`。
+- **Raft / Multi-Raft** 是使用虚拟时间和故障注入的**进程内模拟器**，用于确定性地测试共识与事务逻辑；它不是多主机网络共识实现，也不会把多个进程组成真实分布式集群。

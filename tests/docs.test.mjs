@@ -20,6 +20,10 @@ const exampleFiles = [
   'examples/game-backend/game-service.mjs',
   'examples/game-backend/load-sim.mjs',
   'examples/game-backend/server.mjs',
+  'examples/iot-telemetry/telemetry-service.mjs',
+  'examples/iot-telemetry/server.mjs',
+  'examples/semantic-notes/notes-service.mjs',
+  'examples/semantic-notes/server.mjs',
 ];
 
 /** @param {string} path */
