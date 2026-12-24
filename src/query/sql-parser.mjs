@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 const KEYWORDS = new Set([
   'ALL', 'ANALYZE', 'AND', 'AS', 'ASC', 'BETWEEN', 'BOTH', 'BY', 'CASE',
   'CAST', 'CREATE', 'CROSS', 'CURRENT', 'DEFAULT', 'DELETE', 'DESC', 'DISTINCT', 'DROP',

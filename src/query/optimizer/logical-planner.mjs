@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { parse } from '../sql-parser.mjs';
 import { Catalog } from './catalog.mjs';
 import { collectAggregates, collectColumnRefs, collectWindows, combinePredicates, expressionChildren, matchingColumns, outputName, outputQualifier } from './expressions.mjs';

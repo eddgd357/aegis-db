@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 const IEEE_POLYNOMIAL = 0xedb88320;
 const CASTAGNOLI_POLYNOMIAL = 0x82f63b78;
 const MASK_DELTA = 0xa282ead8;

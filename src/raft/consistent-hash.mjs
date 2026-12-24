@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 const UINT32_RANGE = 0x100000000;
 const encoder = new TextEncoder();
 

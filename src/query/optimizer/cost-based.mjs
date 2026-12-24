@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { CardinalityEstimator, collectScans, isColumnReference } from './cardinality.mjs';
 import { Catalog } from './catalog.mjs';
 import { collectColumnRefs, combinePredicates, matchingColumns, splitConjuncts } from './expressions.mjs';

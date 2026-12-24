@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 const IDENTIFIER_START = /[a-zA-Z_:]/;
 const IDENTIFIER_PART = /[a-zA-Z0-9_:]/;
 const LABEL_NAME = /^[a-zA-Z_][a-zA-Z0-9_]*$/;

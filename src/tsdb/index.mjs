@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { crc32c } from '../storage/crc32.mjs';
 
 const MAX_UINT32 = 0xffffffff;

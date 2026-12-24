@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { singleValueKey, stableRowKey } from './values.mjs';
 
 /** @param {import('./shared.mjs').Relation} left @param {import('./shared.mjs').Relation} right @returns {import('./shared.mjs').Relation} */

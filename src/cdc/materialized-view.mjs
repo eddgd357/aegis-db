@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { DELETE, PUT, TX_COMMIT } from './cdc-log.mjs';
 
 /** @typedef {string | number} ViewKey */

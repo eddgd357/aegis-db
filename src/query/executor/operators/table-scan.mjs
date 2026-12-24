@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { ColumnBatch } from '../column-batch.mjs';
 import { BATCH_SIZE, batchSizeOption, nameKey, QueryExecutionError } from '../shared.mjs';
 import { encodeKey, parseSchema, prefixEnd, rowPrefix, schemaKey } from '../storage.mjs';

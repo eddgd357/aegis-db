@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import RaftSimulator from './simulator.mjs';
 import ConsistentHashRing, { UINT32_RANGE } from './consistent-hash.mjs';
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 const DEFAULT_SLOW_QUERY_CAPACITY = 1000;
 const DEFAULT_SLOW_QUERY_THRESHOLD_MS = 1000;
 const DEFAULT_MAX_QUERY_LENGTH = 4096;

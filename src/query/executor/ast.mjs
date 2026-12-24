@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { astToSql } from '../sql-parser.mjs';
 import { AGGREGATES, functionName } from './shared.mjs';
 

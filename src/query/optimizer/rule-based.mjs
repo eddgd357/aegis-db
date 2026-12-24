@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { collectColumnRefs, combinePredicates, containsAggregate, containsWindow, matchingColumns, outputName, outputQualifier, referencesBelongTo, replaceReferences, splitConjuncts } from './expressions.mjs';
 import { foldExpression } from './folding.mjs';
 import { Filter, Sort, TopN, Values, clonePlan, planChildren, withChildren } from './plan-nodes.mjs';

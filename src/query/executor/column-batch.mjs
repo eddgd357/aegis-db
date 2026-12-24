@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { isNull, QueryExecutionError } from './shared.mjs';
 
 const MIN_BIGINT64 = -(1n << 63n);

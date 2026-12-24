@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 /** @typedef {object} Expression */
 /** @typedef {object} SelectStatement */
 /** @typedef {{ name: string, qualifier?: string|null, table?: string|null, type?: string,

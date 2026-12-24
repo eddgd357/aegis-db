@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 export { ColumnBatch } from './executor/column-batch.mjs';
 export { HashAggregateOperator } from './executor/operators/aggregate.mjs';
 export { RelationOperator, VectorOperator } from './executor/operators/base.mjs';

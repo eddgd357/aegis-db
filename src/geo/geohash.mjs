@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 export const EARTH_RADIUS_METERS = 6371008.8;
 export const EARTH_RADIUS_M = EARTH_RADIUS_METERS;
 export const WGS84_SEMI_MAJOR_METERS = 6378137;

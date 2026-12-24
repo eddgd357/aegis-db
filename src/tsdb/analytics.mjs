@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 /**
  * @typedef {{ timestamp: number, value: number }} Sample
  * @typedef {Sample | readonly [number, number]} SampleInput

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { joinLayout } from '../relations.mjs';
 import { nameKey } from '../shared.mjs';
 import { singleValueKey } from '../values.mjs';

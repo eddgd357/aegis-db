@@ -193,7 +193,8 @@ test('compression implementation is modular, relative-only, and behind a clean f
   }
 
   const facadeSource = await readFile(new URL('../src/tsdb/compression.mjs', import.meta.url), 'utf8');
-  const statements = facadeSource.split(';').map((statement) => statement.trim()).filter(Boolean);
+  const codeOnly = facadeSource.split('\n').filter((line) => !line.trim().startsWith('//')).join('\n');
+  const statements = codeOnly.split(';').map((statement) => statement.trim()).filter(Boolean);
   assert.ok(facadeSource.split('\n').length <= 20);
   for (const statement of statements) assert.match(statement, /^export\s/u);
   assert.doesNotMatch(facadeSource, /^\s*import\s/mu);

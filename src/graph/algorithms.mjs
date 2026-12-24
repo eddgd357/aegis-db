@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { VertexNotFoundError } from './graph-store.mjs';
 import { assertOptions } from '../common/utils.mjs';
 

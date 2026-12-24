@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { materializeRow } from '../column-batch.mjs';
 import { distinctRows } from '../relations.mjs';
 import { asOperator, VectorOperator } from './base.mjs';

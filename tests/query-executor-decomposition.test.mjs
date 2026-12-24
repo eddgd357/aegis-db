@@ -72,7 +72,7 @@ test('facade preserves the exact public exports and submodule identities', () =>
 
 test('facade contains only re-exports and every internal module uses local or built-in ESM imports', async () => {
   const facadeSource = await readFile(new URL('../src/query/executor.mjs', import.meta.url), 'utf8');
-  const statements = facadeSource.split('\n').map((line) => line.trim()).filter(Boolean);
+  const statements = facadeSource.split('\n').map((line) => line.trim()).filter((line) => line && !line.startsWith('//'));
   assert.ok(statements.length <= 20);
   for (const statement of statements) assert.match(statement, /^export\s/u);
 

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 /** @typedef {Float32Array | number[] | ArrayLike<number>} VectorInput */
 /** @typedef {{ data: Int8Array, quantized: Int8Array, scale: number }} SQ8Vector */
 

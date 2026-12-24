@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { isNull, QueryExecutionError, SQL_PREFIX } from './shared.mjs';
 
 /** @param {Uint8Array} prefix @returns {Uint8Array|undefined} */

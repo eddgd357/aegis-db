@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { specialFunctions, walkExpression } from './ast.mjs';
 import { ExpressionEvaluator } from './expression.mjs';
 import { AggregateAccumulator, foldAggregate } from './operators/aggregate.mjs';

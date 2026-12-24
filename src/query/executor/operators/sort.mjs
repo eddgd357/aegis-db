@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 import { isNull, nameKey } from '../shared.mjs';
 import { compareValues } from '../values.mjs';
 import { asOperator, VectorOperator } from './base.mjs';

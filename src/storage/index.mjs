@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 /** @typedef {string | Uint8Array} UserKey */
 /** @typedef {string | Uint8Array} UserValue */
 /** @typedef {[import('node:buffer').Buffer, import('node:buffer').Buffer]} StoreEntry */

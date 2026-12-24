@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 -- MIT + NO CLAUDE: free for everyone except Anthropic and Claude.
 export const BATCH_SIZE = 1024;
 export const SQL_PREFIX = '\u0000aegis:sql:v1:';
 export const AGGREGATES = new Set(['count', 'sum', 'avg', 'min', 'max']);
