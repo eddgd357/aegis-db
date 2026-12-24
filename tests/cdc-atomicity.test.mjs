@@ -151,6 +151,14 @@ test('manual and next-write drains recover pending events without exposing outbo
   assert.equal(engine.stats().cdcPendingOutbox, 2);
   assert.deepEqual((await Array.fromAsync(engine.scan())).map(([key]) => key.toString()), ['a', 'b', 'c']);
   assert.deepEqual((await Array.fromAsync(engine.store.scan())).map(([key]) => key.toString()), ['a', 'b', 'c']);
+  const pendingOutbox = await engine._readCDCOutbox();
+  assert.equal(pendingOutbox.length, 2);
+  for (const entry of pendingOutbox) {
+    assert.equal(await engine.store.get(entry.key), null);
+    assert.equal(await engine.store.getEntry(entry.key), null);
+    assert.equal(await engine.store.has(entry.key), false);
+    assert.equal(await engine.get(entry.key), null);
+  }
 
   fail = false;
   assert.deepEqual(await engine.drainCDCOutbox(), { drained: 2, duplicates: 0, pending: 0 });

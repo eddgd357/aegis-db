@@ -754,7 +754,7 @@ export class RESPServer {
         client.protocol = protocol;
         return new Map([
           [Buffer.from('server'), Buffer.from('aegis-db')],
-          [Buffer.from('version'), Buffer.from('0.1.0')],
+          [Buffer.from('version'), Buffer.from('0.3.0')],
           [Buffer.from('proto'), protocol],
           [Buffer.from('id'), client.id],
           [Buffer.from('mode'), Buffer.from('standalone')],
@@ -766,7 +766,7 @@ export class RESPServer {
         const stats = this.store.stats();
         return Buffer.from([
           '# Server',
-          'aegis_version:0.1.0',
+          'aegis_version:0.3.0',
           `resp_version:${client.protocol}`,
           `process_id:${process.pid}`,
           `uptime_in_seconds:${Math.floor(process.uptime())}`,

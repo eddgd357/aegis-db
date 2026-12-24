@@ -2,7 +2,7 @@
 
 AegisDB is a pure Node.js 24 ESM (+ JSDoc strict type annotations) zero-dependency database engineering suite designed for deterministic correctness, observability, and performance.
 
-The implementation contains **97 `.mjs` modules in 18 source directories**: 61 top-level modules and 36 internal modules. The public facades remain stable while `src/query/optimizer/`, `src/query/executor/`, and `src/tsdb/compression/` separate planning, vector execution, and compression concerns. The current full-suite verification is **1223/1223 passing tests**, with zero failures, cancellation, or skips.
+The implementation contains **97 `.mjs` modules in 18 source directories**: 61 top-level modules and 36 internal modules. The public facades remain stable while `src/query/optimizer/`, `src/query/executor/`, and `src/tsdb/compression/` separate planning, vector execution, and compression concerns. The current full-suite verification is **1224/1224 passing tests**, with zero failures, cancellation, or skips.
 
 ## Core Subsystems
 

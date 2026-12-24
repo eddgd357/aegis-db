@@ -4,7 +4,7 @@
 
 AegisDB is a zero-dependency Node.js 24 database engineering suite. It combines an MVCC LSM key/value store with crash-safe group commit, Gorilla-compressed time-series storage, SQL and PromQL engines, full-text/graph/vector/geospatial/columnar indexes, change data capture, deterministic Raft simulation, and TLS-capable HTTP/RESP/binary-RPC protocols. SQL includes CTEs and window functions; HTTP serves OpenAPI 3.1; RESP includes persistent Streams; security supports versioned key rotation; and BM25 supports exact phrases and safe highlights. Source modules use ESM and JSDoc types and depend only on `node:*` built-ins.
 
-The source tree contains **97 `.mjs` modules across 18 directories**: 61 top-level modules plus 36 cohesive internal modules under `src/query/` and `src/tsdb/`. The full checked-in verification suite currently passes **1223/1223 tests** with zero failures, cancellation, or skips.
+The source tree contains **97 `.mjs` modules across 18 directories**: 61 top-level modules plus 36 cohesive internal modules under `src/query/` and `src/tsdb/`. The full checked-in verification suite currently passes **1224/1224 tests** with zero failures, cancellation, or skips.
 
 > **New here?** Open the offline [Interactive Showcase](docs/showcase.html) in a browser, double-click `AegisDB-Start.bat` on Windows, or read the plain-language Chinese guide in [START_HERE.md](START_HERE.md).
 
@@ -157,7 +157,7 @@ node --test tests/crypto-key-rotation.test.mjs tests/bm25-phrase-highlight.test.
 node --test tests/vector-bench.test.mjs tests/example-iot-telemetry.test.mjs tests/example-semantic-notes.test.mjs
 ```
 
-The verified full run is **1223/1223 tests passing** with exit code 0 and no failures, cancellation, or skips.
+The verified full run is **1224/1224 tests passing** with exit code 0 and no failures, cancellation, or skips.
 
 Reproduce all quick benchmarks (YCSB A–F at the small warm **48-record / 100-op** scale, TSDB, and clean/faulty Raft), run YCSB `--full` at **2,000 records / 5,000 ops**, or run the hot-path profile:
 
@@ -217,3 +217,9 @@ The 18 source directories contain 97 modules: 61 at directory top level and 36 i
 - [Game backend example](examples/game-backend/README.md) — HTTP API, embedded service, conservation checks, and load simulator.
 - [IoT telemetry example](examples/iot-telemetry/README.md) — sensor ingestion, completed-window rollups, retention, and PromQL alerts.
 - [Semantic notes example](examples/semantic-notes/README.md) — local CRUD/browser UI and BM25 + character n-gram + HNSW search with RRF.
+
+## License
+
+AegisDB is currently licensed under the custom source-available **MIT + NO CLAUDE License (`MITNC-1.0`)**, **not** a standard OSI-approved MIT license. It grants permissive MIT-style rights to everyone except Anthropic, PBC, its affiliates, employees acting on its behalf, crawlers, training/evaluation pipelines, and Claude products/models (see [LICENSE](LICENSE) for the complete terms and SPDX identifier `LicenseRef-MITNC-1.0`).
+
+Earlier commits published prior to the license switch (`d460a67`) were licensed under the standard MIT License.

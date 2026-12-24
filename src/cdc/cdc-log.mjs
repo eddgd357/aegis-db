@@ -258,8 +258,12 @@ export class CDCLog {
     this._events = [];
     /** @type {Map<number, CDCEvent>} */
     this._byLsn = new Map();
+    /** @type {Set<string>} */
+    this._outboxIds = new Set();
     /** @type {Map<string, { group: string | number, offset: number }>} */
     this._offsets = new Map();
+    /** @type {number | null} */
+    this._logFd = null;
     this._lastLSN = 0;
     this._closed = false;
     this._metrics = { appended: 0, duplicates: 0, trimmed: 0, compacted: 0 };
@@ -328,6 +332,7 @@ export class CDCLog {
         continue;
       }
       this._byLsn.set(event.lsn, event);
+      if (typeof event.metadata?.outboxId === 'string') this._outboxIds.add(event.metadata.outboxId);
       this._events.push(event);
       this._lastLSN = Math.max(this._lastLSN, event.lsn);
     }
@@ -376,9 +381,32 @@ export class CDCLog {
     })}\n`, this.syncOnWrite);
   }
 
+  _ensureLogFd() {
+    if (this.filePath === null) return null;
+    if (this._logFd === null) this._logFd = openSync(this.filePath, 'a');
+    return this._logFd;
+  }
+
+  _closeLogFd() {
+    if (this._logFd === null) return;
+    const fd = this._logFd;
+    this._logFd = null;
+    try {
+      closeSync(fd);
+    } catch {
+    }
+  }
+
+  /** @param {string} outboxId @returns {boolean} */
+  hasOutboxId(outboxId) {
+    this._requireOpen();
+    return typeof outboxId === 'string' && this._outboxIds.has(outboxId);
+  }
+
   /** @param {CDCEvent[]} [events] */
   _rewriteEvents(events = this._events) {
     if (this.filePath === null) return;
+    this._closeLogFd();
     const contents = events.map((event) => `${JSON.stringify(event)}\n`).join('');
     atomicWrite(this.filePath, contents, this.syncOnWrite);
   }
@@ -402,28 +430,24 @@ export class CDCLog {
     const previousSize = this.filePath !== null && existsSync(this.filePath)
       ? statSync(this.filePath).size
       : 0;
+    const outboxId = typeof event.metadata?.outboxId === 'string' ? event.metadata.outboxId : null;
+    const addedOutboxId = outboxId !== null && !this._outboxIds.has(outboxId);
     const index = insertionIndex(this._events, event.lsn);
     this._events.splice(index, 0, event);
     this._byLsn.set(event.lsn, event);
+    if (addedOutboxId) this._outboxIds.add(outboxId);
     this._lastLSN = Math.max(this._lastLSN, event.lsn);
     if (this.filePath !== null) {
-      let descriptor;
       try {
-        descriptor = openSync(this.filePath, 'a');
+        const descriptor = this._ensureLogFd();
         appendFileSync(descriptor, `${JSON.stringify(event)}\n`, 'utf8');
         if (this.syncOnWrite) fsyncSync(descriptor);
-        closeSync(descriptor);
-        descriptor = undefined;
         this._writeState();
       } catch (error) {
-        if (descriptor !== undefined) {
-          try {
-            closeSync(descriptor);
-          } catch {
-          }
-        }
+        this._closeLogFd();
         this._events.splice(index, 1);
         this._byLsn.delete(event.lsn);
+        if (addedOutboxId) this._outboxIds.delete(outboxId);
         this._lastLSN = previousLastLSN;
         try {
           truncateSync(this.filePath, previousSize);
@@ -440,8 +464,10 @@ export class CDCLog {
       try {
         this.trim({ maxEntries: this.maxEntries });
       } catch (error) {
+        this._closeLogFd();
         this._events.splice(index, 1);
         this._byLsn.delete(event.lsn);
+        if (addedOutboxId) this._outboxIds.delete(outboxId);
         this._lastLSN = previousLastLSN;
         this._metrics.appended -= 1;
         try {
@@ -619,6 +645,10 @@ export class CDCLog {
     this._rewriteEvents(retained);
     this._events = retained;
     for (const lsn of remove) this._byLsn.delete(lsn);
+    this._outboxIds = new Set();
+    for (const event of retained) {
+      if (typeof event.metadata?.outboxId === 'string') this._outboxIds.add(event.metadata.outboxId);
+    }
     this._metrics.trimmed += remove.size;
     return { removed: remove.size, remaining: this._events.length };
   }
@@ -652,6 +682,10 @@ export class CDCLog {
     this._rewriteEvents(retained);
     this._events = retained;
     this._byLsn = new Map(retained.map((event) => [event.lsn, event]));
+    this._outboxIds = new Set();
+    for (const event of retained) {
+      if (typeof event.metadata?.outboxId === 'string') this._outboxIds.add(event.metadata.outboxId);
+    }
     this._metrics.compacted += removed;
     return { removed, remaining: retained.length };
   }
@@ -751,6 +785,7 @@ export class CDCLog {
   }
 
   close() {
+    this._closeLogFd();
     this._closed = true;
   }
 }

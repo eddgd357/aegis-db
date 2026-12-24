@@ -621,10 +621,11 @@ export class LSMStore {
     return sequence;
   }
 
-  /** @param {UserKey} key @param {object | number} [options] */
-  async getEntry(key, options = {}) {
+  /** @param {UserKey} key @param {object | number} [options] @param {boolean} [allowInternal] */
+  async _getEntry(key, options = {}, allowInternal = false) {
     this._requireOpen();
     const userKey = toBytes(key, 'key');
+    if (!allowInternal && isCDCOutboxKey(userKey)) return null;
     const snapshotSeq = this._snapshotSequence(options);
     const memory = this.memTables.get(userKey, snapshotSeq);
     if (memory.found) {
@@ -656,6 +657,16 @@ export class LSMStore {
     } finally {
       version.unref();
     }
+  }
+
+  /** @param {UserKey} key @param {object | number} [options] */
+  _getEntryInternal(key, options = {}) {
+    return this._getEntry(key, options, true);
+  }
+
+  /** @param {UserKey} key @param {object | number} [options] */
+  getEntry(key, options = {}) {
+    return this._getEntry(key, options, false);
   }
 
   /** @param {UserKey} key @param {object | number} [options] @returns {Promise<Buffer | null>} */

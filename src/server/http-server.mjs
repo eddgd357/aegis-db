@@ -121,7 +121,7 @@ const OPENAPI_DOCUMENT = Object.freeze({
   openapi: '3.1.0',
   info: {
     title: 'AegisDB HTTP API',
-    version: '0.1.0',
+    version: '0.3.0',
     description: 'HTTP/1.1 access to AegisDB storage, time-series, query, Raft, and observability features. Bearer authentication is applied when authToken or RBAC is configured. Health and readiness probes are always public; the dashboard and this document follow the same authentication policy as the API. Every route, including unauthenticated preflight, returns CORS headers.',
   },
   jsonSchemaDialect: 'https://json-schema.org/draft/2020-12/schema',
@@ -727,9 +727,10 @@ function referencedTables(statement) {
 
 /** @param {string} table @returns {string} */
 function sqlTableResource(table) {
-  const boundary = table.search(/[_.]/u);
-  if (boundary <= 0) return table;
-  return `${table.slice(0, boundary)}:${table.slice(boundary + 1)}`;
+  const encoded = encodeURIComponent(table)
+    .replace(/\*/gu, '%2A')
+    .replace(/\?/gu, '%3F');
+  return `sql:table:${encoded}`;
 }
 
 /** @param {object} statement @returns {{ permission: string, resources: string[] }} */

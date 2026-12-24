@@ -267,6 +267,9 @@ export class AegisEngine extends EventEmitter {
     this._cdcPendingOutbox = 0;
     this._cdcDrainErrors = 0;
     this._lastCDCError = null;
+    this._cdcInMemoryOutbox = [];
+    this._cdcOutboxNeedsScan = true;
+    this._cdcDeliveredIds = null;
     this._onCDCError = this.options.onCDCError ?? null;
     if (this._onCDCError !== null && typeof this._onCDCError !== 'function') {
       throw new TypeError('onCDCError must be a function');
@@ -478,10 +481,12 @@ export class AegisEngine extends EventEmitter {
       if (final.length > 0 && this.cdc !== null) {
         const atomic = new WriteBatch(final);
         const batchId = randomUUID();
+        const stagedEntries = [];
         for (let index = 0; index < final.length; index += 1) {
           const operation = final[index];
           const key = cdcData(operation.key);
           const outboxId = `${batchId}:${index}`;
+          const outboxKey = `${CDC_OUTBOX_PREFIX}${outboxId}`;
           const metadata = {
             source: 'lsm',
             batchIndex: index,
@@ -501,13 +506,17 @@ export class AegisEngine extends EventEmitter {
             metadata.valueEncoding = value.encoding;
             event.value = value.value;
           }
-          atomic.put(`${CDC_OUTBOX_PREFIX}${outboxId}`, JSON.stringify({
+          atomic.put(outboxKey, JSON.stringify({
             version: CDC_OUTBOX_VERSION,
             id: outboxId,
             event,
           }));
+          stagedEntries.push({ key: Buffer.from(outboxKey), id: outboxId, event });
         }
         sequence = await original.call(store, atomic, options);
+        for (const entry of stagedEntries) {
+          this._cdcInMemoryOutbox.push({ ...entry, sequence });
+        }
       } else {
         sequence = await original.call(store, operations, options);
       }
@@ -546,8 +555,11 @@ export class AegisEngine extends EventEmitter {
     const entries = [];
     const start = Buffer.from(CDC_OUTBOX_PREFIX);
     const end = prefixSuccessor(start);
+    const readEntry = typeof this.store._getEntryInternal === 'function'
+      ? (key) => this.store._getEntryInternal(key)
+      : (key) => this.store.getEntry(key);
     for await (const [key] of this.store._scanInternal(start, end)) {
-      const stored = await this.store.getEntry(key);
+      const stored = await readEntry(key);
       if (stored === null || stored.type === 'delete') continue;
       const envelope = JSON.parse(stored.value.toString('utf8'));
       if (envelope?.version !== CDC_OUTBOX_VERSION || typeof envelope.id !== 'string'
@@ -589,17 +601,38 @@ export class AegisEngine extends EventEmitter {
       return result;
     }
     try {
-      const deliveredIds = new Set();
-      if (typeof this.cdc.read === 'function') {
-        for (const event of this.cdc.read({ fromLsn: 0 })) {
-          if (typeof event.metadata?.outboxId === 'string') deliveredIds.add(event.metadata.outboxId);
-        }
+      const scannedFromDisk = this._cdcOutboxNeedsScan;
+      const entries = scannedFromDisk
+        ? await this._readCDCOutbox()
+        : this._cdcInMemoryOutbox.splice(0);
+      if (scannedFromDisk) {
+        this._cdcInMemoryOutbox.length = 0;
       }
-      const entries = await this._readCDCOutbox();
       this._cdcPendingOutbox = entries.length;
       result.pending = entries.length;
-      for (const entry of entries) {
-        const duplicate = deliveredIds.has(entry.id);
+      if (entries.length === 0) {
+        this._cdcOutboxNeedsScan = false;
+        return result;
+      }
+      const hasO1Index = typeof this.cdc.hasOutboxId === 'function';
+      /** @type {Set<string> | null} */
+      let deliveredIds = null;
+      if (!hasO1Index && typeof this.cdc.read === 'function') {
+        if (!this._cdcDeliveredIds) {
+          this._cdcDeliveredIds = new Set();
+          for (const event of this.cdc.read({ fromLsn: 0 })) {
+            if (typeof event.metadata?.outboxId === 'string') this._cdcDeliveredIds.add(event.metadata.outboxId);
+          }
+        }
+        deliveredIds = this._cdcDeliveredIds;
+      }
+      const keysToDelete = [];
+      let failed = false;
+      for (let index = 0; index < entries.length; index += 1) {
+        const entry = entries[index];
+        const duplicate = hasO1Index
+          ? this.cdc.hasOutboxId(entry.id)
+          : (deliveredIds !== null && deliveredIds.has(entry.id));
         if (!duplicate) {
           const event = {
             ...entry.event,
@@ -611,11 +644,13 @@ export class AegisEngine extends EventEmitter {
           };
           try {
             const appended = await this._appendCDCEvent(event);
-            deliveredIds.add(entry.id);
+            if (deliveredIds !== null) deliveredIds.add(entry.id);
             this.emit('cdc', appended);
             this.emit('change', appended);
             result.drained += 1;
           } catch (error) {
+            failed = true;
+            this._cdcOutboxNeedsScan = true;
             this._reportCDCError(error, {
               phase: 'append', outboxId: entry.id, sequence: entry.sequence, event,
             });
@@ -624,17 +659,31 @@ export class AegisEngine extends EventEmitter {
         } else {
           result.duplicates += 1;
         }
+        keysToDelete.push(entry.key);
+      }
+      if (keysToDelete.length > 0) {
         try {
-          await this._cdcOriginalWriteBatch.call(this.store, [{ type: 'delete', key: entry.key }]);
-          this._cdcPendingOutbox = Math.max(0, this._cdcPendingOutbox - 1);
+          await this._cdcOriginalWriteBatch.call(
+            this.store,
+            keysToDelete.map((key) => ({ type: 'delete', key })),
+          );
+          this._cdcPendingOutbox = Math.max(0, this._cdcPendingOutbox - keysToDelete.length);
         } catch (error) {
+          failed = true;
+          this._cdcOutboxNeedsScan = true;
           this._reportCDCError(error, {
-            phase: 'delete', outboxId: entry.id, sequence: entry.sequence,
+            phase: 'delete',
+            outboxId: entries[0].id,
+            sequence: entries[0].sequence,
+            count: keysToDelete.length,
           });
-          break;
         }
       }
+      if (!failed) {
+        this._cdcOutboxNeedsScan = false;
+      }
     } catch (error) {
+      this._cdcOutboxNeedsScan = true;
       this._reportCDCError(error, { phase: 'scan' });
     }
     result.pending = this._cdcPendingOutbox;

@@ -30,10 +30,10 @@ async function setup(t) {
   await tsdb.ingest('temperature', { room: 'lab' }, 3000, 22.5);
 
   const rbac = new RBAC({ scrypt: FAST_SCRYPT, tokenSecret: TOKEN_SECRET });
-  rbac.createRole('tenant-reader', [{ permission: 'sql:query', keyPrefix: 'tenantA:' }]);
+  rbac.createRole('tenant-reader', [{ permission: 'sql:query', keyPrefix: 'sql:table:tenantA_' }]);
   rbac.createRole('tenant-writer', [
-    { permission: 'sql:query', keyPrefix: 'tenantA:' },
-    { permission: 'sql:write', keyPrefix: 'tenantA:' },
+    { permission: 'sql:query', keyPrefix: 'sql:table:tenantA_' },
+    { permission: 'sql:write', keyPrefix: 'sql:table:tenantA_' },
   ]);
   rbac.createRole('prom-reader', ['tsdb:query']);
   rbac.createRole('ingest-only', ['tsdb:ingest']);
@@ -129,17 +129,17 @@ test('permission catalog preserves wildcard admin and game permissions while sco
   assert.deepEqual(GAME_PERMISSIONS, ['game:read', 'game:write', 'game:trade']);
   const access = new RBAC({ scrypt: FAST_SCRYPT, tokenSecret: TOKEN_SECRET });
   access.createRole('game-user', GAME_PERMISSIONS);
-  access.createRole('tenant-user', [{ permission: 'sql:query', keyPrefix: 'tenantA:' }]);
+  access.createRole('tenant-user', [{ permission: 'sql:query', keyPrefix: 'sql:table:tenantA_' }]);
   access.createRole('administrator', '*');
   await access.createUser('game', 'password', ['game-user']);
   await access.createUser('tenant', 'password', ['tenant-user']);
   await access.createUser('root', 'password', ['administrator']);
   for (const permission of GAME_PERMISSIONS) assert.equal(access.authorize('game', permission), true);
   assert.equal(access.authorize('tenant', 'sql:query'), false);
-  assert.equal(access.authorize('tenant', 'sql:query', 'tenantA:users'), true);
-  assert.equal(access.authorize('tenant', 'sql:query', 'tenantA:orders'), true);
-  assert.equal(access.authorize('tenant', 'sql:query', 'secret:users'), false);
-  assert.equal(access.authorize('tenant', 'sql:query', 'other:tenantA:users'), false);
+  assert.equal(access.authorize('tenant', 'sql:query', 'sql:table:tenantA_users'), true);
+  assert.equal(access.authorize('tenant', 'sql:query', 'sql:table:tenantA_orders'), true);
+  assert.equal(access.authorize('tenant', 'sql:query', 'sql:table:secret_users'), false);
+  assert.equal(access.authorize('tenant', 'sql:query', 'sql:table:other_tenantA_users'), false);
   for (const permission of ['sql:write', 'tsdb:query', 'stats:read']) {
     assert.equal(access.authorize('root', permission), true);
     assert.equal(access.authorize('root', permission, 'any:resource'), true);
@@ -185,22 +185,53 @@ test('scoped SQL reads cover allowed tables and reject other tables in joins, CT
     'WITH hidden AS (SELECT id FROM secret_users) SELECT * FROM hidden',
     'SELECT * FROM tenantA_users WHERE id IN (SELECT id FROM secret_users)',
   ]) {
-    assertDenied(await request(env, 'sql', 'POST', '/api/v1/sql', { query }), 'sql:query', 'secret:users');
+    assertDenied(await request(env, 'sql', 'POST', '/api/v1/sql', { query }), 'sql:query', 'sql:table:secret_users');
   }
   assertDenied(await request(env, 'sql', 'POST', '/api/v1/sql', { query: 'SELECT 1' }), 'sql:query');
+});
+
+test('SQL table resource encoding prevents delimiter collisions and preserves intuitive prefixes', async (t) => {
+  const env = await setup(t);
+  const executor = new QueryExecutor(env.store);
+  await executor.execute('CREATE TABLE foo_bar (id INT PRIMARY KEY, secret TEXT NOT NULL)');
+  await executor.execute('CREATE TABLE "foo.bar" (id INT PRIMARY KEY, secret TEXT NOT NULL)');
+  await executor.execute('CREATE TABLE orders_2026 (id INT PRIMARY KEY, total INT NOT NULL)');
+  await executor.execute("INSERT INTO foo_bar (id, secret) VALUES (1, 'underscore-only')");
+  await executor.execute("INSERT INTO \"foo.bar\" (id, secret) VALUES (1, 'dot-only')");
+  await executor.execute('INSERT INTO orders_2026 (id, total) VALUES (1, 99)');
+
+  env.rbac.createRole('exact-foo-bar', [{ permission: 'sql:query', keyPattern: 'sql:table:foo_bar' }]);
+  env.rbac.createRole('orders-prefix', [{ permission: 'sql:query', keyPrefix: 'sql:table:orders_' }]);
+  await env.rbac.createUser('foo-user', 'foo-password', ['exact-foo-bar']);
+  await env.rbac.createUser('orders-user', 'orders-password', ['orders-prefix']);
+  const fooToken = await env.rbac.authenticate('foo-user', 'foo-password');
+  const ordersToken = await env.rbac.authenticate('orders-user', 'orders-password');
+
+  const okFoo = await request(env, fooToken, 'POST', '/api/v1/sql', { query: 'SELECT secret FROM foo_bar' });
+  assert.equal(okFoo.response.status, 200);
+  assert.deepEqual(okFoo.data.rows, [{ secret: 'underscore-only' }]);
+  assertDenied(
+    await request(env, fooToken, 'POST', '/api/v1/sql', { query: 'SELECT secret FROM "foo.bar"' }),
+    'sql:query',
+    'sql:table:foo.bar',
+  );
+
+  const okOrders = await request(env, ordersToken, 'POST', '/api/v1/sql', { query: 'SELECT total FROM orders_2026' });
+  assert.equal(okOrders.response.status, 200);
+  assert.deepEqual(okOrders.data.rows, [{ total: 99 }]);
 });
 
 test('DDL and DML require scoped sql:write and cannot smuggle additional statements', async (t) => {
   const env = await setup(t);
   assertDenied(await request(env, 'sql', 'POST', '/api/v1/sql', {
     query: "INSERT INTO tenantA_users (id, name) VALUES (2, 'Bob')",
-  }), 'sql:write', 'tenantA:users');
+  }), 'sql:write', 'sql:table:tenantA_users');
   assertDenied(await request(env, 'writer', 'POST', '/api/v1/sql', {
     query: 'DROP TABLE secret_users',
-  }), 'sql:write', 'secret:users');
+  }), 'sql:write', 'sql:table:secret_users');
   assertDenied(await request(env, 'writer', 'POST', '/api/v1/sql', {
     query: "INSERT INTO secret_users (id, name) VALUES (2, 'Exposed')",
-  }), 'sql:write', 'secret:users');
+  }), 'sql:write', 'sql:table:secret_users');
 
   for (const query of [
     "INSERT INTO tenantA_users (id, name) VALUES (2, 'Bob')",
@@ -236,13 +267,13 @@ test('admin explain uses the underlying statement permission and table scope', a
   assert.equal(explained.data.command, 'EXPLAIN');
   assertDenied(await request(env, 'sql', 'POST', '/api/v1/admin/explain', {
     query: 'SELECT * FROM secret_users',
-  }), 'sql:query', 'secret:users');
+  }), 'sql:query', 'sql:table:secret_users');
   assertDenied(await request(env, 'sql', 'POST', '/api/v1/admin/explain', {
     query: 'DROP TABLE tenantA_users',
-  }), 'sql:write', 'tenantA:users');
+  }), 'sql:write', 'sql:table:tenantA_users');
   assertDenied(await request(env, 'writer', 'POST', '/api/v1/admin/explain', {
     query: 'EXPLAIN DROP TABLE secret_users',
-  }), 'sql:write', 'secret:users');
+  }), 'sql:write', 'sql:table:secret_users');
   const writeExplained = await request(env, 'writer', 'POST', '/api/v1/admin/explain', {
     query: 'CREATE TABLE tenantA_explained (id INT PRIMARY KEY)',
   });

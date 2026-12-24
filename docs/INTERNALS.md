@@ -1,6 +1,6 @@
 # AegisDB Internals
 
-This guide is derived from the implementation in `src/`. The tree contains 97 `.mjs` modules across 18 directories: 61 top-level modules and 36 internal modules. Stable facades delegate to `src/query/optimizer/`, `src/query/executor/`, and `src/tsdb/compression/` without changing their public APIs or binary formats. The current full-suite verification is 1223/1223 passing tests with zero failures, cancellation, or skips.
+This guide is derived from the implementation in `src/`. The tree contains 97 `.mjs` modules across 18 directories: 61 top-level modules and 36 internal modules. Stable facades delegate to `src/query/optimizer/`, `src/query/executor/`, and `src/tsdb/compression/` without changing their public APIs or binary formats. The current full-suite verification is 1224/1224 passing tests with zero failures, cancellation, or skips.
 
 Unless stated otherwise, multibyte integers in storage framing are **little-endian**; TSDB chunk, posting-list, and block-index metadata use **big-endian**. CRC fields contain unsigned 32-bit values. `varint` below means unsigned base-128 LEB128: seven payload bits per byte and bit 7 as the continuation flag. WAL and SSTable varints accept at most ten bytes and require exact JavaScript safe-integer results.
 

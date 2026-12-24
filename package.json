@@ -1,6 +1,6 @@
 {
     "name":  "aegis-db",
-    "version":  "0.1.0",
+    "version":  "0.3.0",
     "description":  "Zero-dependency Node.js 24 embedded LSM KV, Time-Series DB, SQL/PromQL Query Engine, Raft Consensus Simulator, and RESP/HTTP Server",
     "type":  "module",
     "main":  "./src/engine/index.mjs",

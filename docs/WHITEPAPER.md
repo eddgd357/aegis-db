@@ -2,7 +2,7 @@
 
 AegisDB is an embeddable database engineering suite for Node.js 24. It combines a versioned log-structured key/value store, a label-indexed time-series database, SQL and PromQL execution, deterministic Raft simulation, persistent auxiliary indexes, and local HTTP/RESP/binary-RPC interfaces. All implementation modules use ECMAScript modules and JSDoc types and depend only on `node:*` built-ins.
 
-The current package version is `0.1.0`. This document describes behavior in the checked-in source; it is not a compatibility promise for other databases.
+The current package version is `0.3.0`. This document describes behavior in the checked-in source; it is not a compatibility promise for other databases.
 
 ## Design goals
 
