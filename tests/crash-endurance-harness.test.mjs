@@ -48,8 +48,8 @@ const naturalCompletionArgs = [
   '--cycles', '1',
   '--ops-per-cycle', '1',
   '--concurrency', '1',
-  '--kill-min-ms', '500',
-  '--kill-max-ms', '500',
+  '--kill-min-ms', '5000',
+  '--kill-max-ms', '5000',
 ];
 
 test('CLI rejects a vacuous zero-hard-kill pass and explains how to fix it', { timeout: 20_000 }, async () => {

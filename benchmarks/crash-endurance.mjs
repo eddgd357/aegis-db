@@ -273,18 +273,39 @@ export async function runCrashEndurance(options = {}) {
 
       let stdout = '';
       let stderr = '';
-      child.stdout.on('data', (chunk) => { stdout += chunk.toString('utf8'); });
+      let killed = false;
+      let killTimer = null;
+      let fallbackTimer = null;
+      const armKillTimer = () => {
+        if (killTimer !== null) return;
+        if (fallbackTimer !== null) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = null;
+        }
+        killTimer = setTimeout(() => {
+          if (stdout.includes('DONE:')) return;
+          killed = forceKillProcess(child.pid);
+        }, killDelay);
+      };
+      child.stdout.on('data', (chunk) => {
+        stdout += chunk.toString('utf8');
+        if (opts.workerLoop && stdout.includes('ACK:')) {
+          armKillTimer();
+        }
+      });
       child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
 
-      let killed = false;
-      const killTimer = setTimeout(() => {
-        if (stdout.includes('DONE:')) return;
-        killed = forceKillProcess(child.pid);
-      }, killDelay);
+      if (opts.workerLoop) {
+        // Wait for the first ACK batch on slower CI runners, with a safety cap.
+        fallbackTimer = setTimeout(armKillTimer, 10_000);
+      } else {
+        armKillTimer();
+      }
 
       const exitCode = await new Promise((resolve) => {
         child.once('close', (code) => {
-          clearTimeout(killTimer);
+          if (killTimer !== null) clearTimeout(killTimer);
+          if (fallbackTimer !== null) clearTimeout(fallbackTimer);
           resolve(code);
         });
       });
